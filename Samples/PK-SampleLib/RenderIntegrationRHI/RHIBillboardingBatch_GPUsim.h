@@ -91,7 +91,9 @@ public:
 private:
 	RHI::PApiManager	m_ApiManager;
 
+	u32					m_IndicesCount = 6;
 	bool				m_CapsulesDC = false;
+	bool				m_HasTrimming = false;
 	bool				m_NeedGPUSort = false;
 	bool				m_SortByCameraDistance = false;
 
@@ -99,6 +101,7 @@ private:
 	RHI::SDrawIndexedIndirectArgs	*m_MappedIndirectBuffer = null;
 
 	RHI::PConstantSet				m_VertexBBOffsetsConstantSet; // (PositionsOffset, SizesOffset, ..)
+	RHI::SConstantSetLayout			m_VertexBBOffsetsConstantSetLayout;
 
 	// Offsets for accessing each draw request gpu sim data streams
 	SGpuBuffer					m_SimStreamOffsets_Enableds;
@@ -119,13 +122,14 @@ private:
 	TArray<SGpuBuffer>			m_CameraSortKeys;
 	SGpuBuffer					m_CustomSortKeysOffsets;
 	volatile u32				*m_MappedCustomSortKeysOffsets = null;
-	TArray<RHI::PConstantSet>	m_ComputeCameraSortKeysConstantSets;
+	RHI::SConstantSetLayout		m_ComputeCameraSortKeysLayout;
 
 	// Static buffers
 	SGpuBuffer		m_DrawIndices;	// DrawIndexed indices
 	SGpuBuffer		m_TexCoords;	// DrawIndexed texcoords
 	bool			m_Initialized = false;
 	bool			_InitStaticBuffers();
+	bool			_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout);
 };
 
 //----------------------------------------------------------------------------
@@ -159,6 +163,7 @@ private:
 	RHI::SDrawIndexedIndirectArgs	*m_MappedIndirectBuffer = null;
 
 	RHI::PConstantSet						m_VertexBBOffsetsConstantSet; // (PositionsOffset, SizesOffset, ..)
+	RHI::SConstantSetLayout					m_VertexBBOffsetsConstantSetLayout;
 
 	// Offsets for accessing each draw request gpu sim data streams
 	SGpuBuffer					m_SimStreamOffsets_Enableds;
@@ -185,14 +190,15 @@ private:
 
 	SGpuBuffer					m_CustomSortKeysOffsets;
 
-	TArray<RHI::PConstantSet>	m_ComputeCameraSortKeysConstantSets;
-	TArray<RHI::PConstantSet>	m_ComputeRibbonSortKeysConstantSets;
+	RHI::SConstantSetLayout		m_ComputeCameraSortKeysLayout;
+	RHI::SConstantSetLayout		m_ComputeRibbonSortKeysLayout;
 
 	// Static buffers
 	SGpuBuffer		m_DrawIndices;	// DrawIndexed indices
 	SGpuBuffer		m_TexCoords;	// DrawIndexed texcoords
 	bool			m_Initialized = false;
 	bool			_InitStaticBuffers();
+	bool			_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout);
 };
 
 //----------------------------------------------------------------------------
@@ -225,6 +231,7 @@ private:
 	RHI::SDrawIndexedIndirectArgs	*m_MappedIndirectBuffer = null;
 
 	RHI::PConstantSet				m_VertexBBOffsetsConstantSet; // (Positions0Offset, Positions1Offset, ..)
+	RHI::SConstantSetLayout			m_VertexBBOffsetsConstantSetLayout;
 
 	// Offsets for accessing each draw request gpu sim data streams
 	SGpuBuffer					m_SimStreamOffsets_Enableds;
@@ -242,12 +249,13 @@ private:
 	TArray<SGpuBuffer>			m_CameraSortKeys;
 	SGpuBuffer					m_CustomSortKeysOffsets;
 	volatile u32				*m_MappedCustomSortKeysOffsets = null;
-	TArray<RHI::PConstantSet>	m_ComputeCameraSortKeysConstantSets;
+	RHI::SConstantSetLayout		m_ComputeCameraSortKeysLayout;
 
 	// Static buffers
 	SGpuBuffer		m_DrawIndices;	// DrawIndexed indices
 	bool			m_Initialized = false;
 	bool			_InitStaticBuffers();
+	bool			_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout);
 };
 
 //----------------------------------------------------------------------------

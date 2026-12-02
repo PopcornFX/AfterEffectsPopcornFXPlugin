@@ -63,9 +63,15 @@ struct	SWGLPlatformContext
 	HDC						m_DeviceHandle;
 	HGLRC					m_GLContext;
 	PIXELFORMATDESCRIPTOR	m_PixelFormatDescriptor;
+	HWND					m_OffscreenWindow;
 
-	SWGLPlatformContext() : m_DeviceHandle(0), m_GLContext(0) { Mem::Clear(m_PixelFormatDescriptor); }
+	SWGLPlatformContext() : m_DeviceHandle(0), m_GLContext(0), m_OffscreenWindow(0) { Mem::Clear(m_PixelFormatDescriptor); }
 };
+
+namespace
+{
+	const wchar_t	*kOffscreenWindowClass = L"PopcornFX_OffscreenGL";
+}
 
 //----------------------------------------------------------------------------
 
@@ -82,6 +88,12 @@ CWGLContext::~CWGLContext()
 	{
 		_MakeCurrent(NULL, NULL);
 		wglDeleteContext(m_Context->m_GLContext);
+	}
+	if (m_Context->m_OffscreenWindow != 0)
+	{
+		if (m_Context->m_DeviceHandle != 0)
+			ReleaseDC(m_Context->m_OffscreenWindow, m_Context->m_DeviceHandle);
+		DestroyWindow(m_Context->m_OffscreenWindow);
 	}
 	PK_SAFE_DELETE(m_Context);
 }
@@ -127,6 +139,69 @@ bool	CWGLContext::GetContextFromSDLWindow(SDL_Window *window, CGLContext::GLApi 
 	return GetContextWithAttribs(targetApi);
 }
 #endif
+
+//----------------------------------------------------------------------------
+
+bool	CWGLContext::CreateOffscreenContext(CGLContext::GLApi targetApi)
+{
+	if (m_Context == null)
+		return false;
+
+	// WGL needs a window, even offscreen
+	const HINSTANCE	instance = GetModuleHandleW(NULL);
+	WNDCLASSW		windowClass = {};
+	windowClass.style = CS_OWNDC;
+	windowClass.lpfnWndProc = DefWindowProcW;
+	windowClass.hInstance = instance;
+	windowClass.lpszClassName = kOffscreenWindowClass;
+	if (RegisterClassW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: could not register the window class (error %u)", u32(GetLastError()));
+		return false;
+	}
+	m_Context->m_OffscreenWindow = CreateWindowExW(0, kOffscreenWindowClass, L"", WS_OVERLAPPEDWINDOW, 0, 0, 8, 8, NULL, NULL, instance, NULL);
+	if (m_Context->m_OffscreenWindow == 0)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: could not create the hidden window (error %u)", u32(GetLastError()));
+		return false;
+	}
+	m_Context->m_DeviceHandle = GetDC(m_Context->m_OffscreenWindow);
+	if (m_Context->m_DeviceHandle == 0)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: could not get the hidden window's device context");
+		return false;
+	}
+
+	PIXELFORMATDESCRIPTOR	&pfd = m_Context->m_PixelFormatDescriptor;
+	Mem::Clear(pfd);
+	pfd.nSize = sizeof(pfd);
+	pfd.nVersion = 1;
+	pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+	pfd.iPixelType = PFD_TYPE_RGBA;
+	pfd.cColorBits = 32;
+	pfd.iLayerType = PFD_MAIN_PLANE;
+	const int	pixelFormat = ChoosePixelFormat(m_Context->m_DeviceHandle, &pfd);
+	if (pixelFormat == 0 || SetPixelFormat(m_Context->m_DeviceHandle, pixelFormat, &pfd) != TRUE)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: could not set a pixel format (error %u)", u32(GetLastError()));
+		return false;
+	}
+
+	m_Context->m_GLContext = wglCreateContext(m_Context->m_DeviceHandle);
+	if (m_Context->m_GLContext == null)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: WGL context creation failed (error %u)", u32(GetLastError()));
+		return false;
+	}
+	if (!_MakeCurrent(m_Context->m_DeviceHandle, m_Context->m_GLContext))
+		return false;
+	if (wglewInit() != GLEW_OK)
+	{
+		CLog::Log(PK_ERROR, "Offscreen OpenGL: WGLew initialization failed");
+		return false;
+	}
+	return GetContextWithAttribs(targetApi);
+}
 
 //----------------------------------------------------------------------------
 

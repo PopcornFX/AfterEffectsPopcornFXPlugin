@@ -10,10 +10,10 @@
 #	if !defined(VRESOURCE_Indices) && !defined(BB_GPU_SIM)
 #		error missing Indices SRV	// Mandatory for now
 #	endif
-#	if !defined(VRESOURCE_SizesOffsets) && !defined(VRESOURCE_Size2sOffsets) && defined(BB_GPU_SIM)
-#		error missing SizesOffsets or Size2sOffsets SRV
+#	if !defined(VRESOURCE_SizesOffsets) && defined(BB_GPU_SIM)
+#		error missing SizesOffsets SRV
 #	endif
-#	if !defined(VRESOURCE_Sizes) && !defined(VRESOURCE_Size2s) && !defined(BB_GPU_SIM)
+#	if !defined(VRESOURCE_Sizes) && !defined(BB_GPU_SIM)
 #		error missing Sizes SRV
 #	endif
 #else
@@ -33,16 +33,13 @@
 #	define NORMALIZER_EPSILON				1.0e-8f
 #	define BB_AxisAligned			3U
 #	define BB_AxisAlignedSpheroid	4U
+#	define BB_AxisAlignedCapsule	5U
 #	if !defined(VRESOURCE_Axis0sOffsets) && defined(BB_GPU_SIM)
 #		error missing Axis0sOffsets SRV
 #	endif
 #	if !defined(VRESOURCE_Axis0s) && !defined(BB_GPU_SIM)
 #		error missing Axis0s SRV
 #	endif
-#endif
-
-#if BB_FeatureC1_Capsule
-#	define BB_AxisAlignedCapsule	5U
 #endif
 
 #if BB_FeatureC2
@@ -67,6 +64,7 @@
 #	define	BB_Flag_SoftAnimBlend	16U // 5th bit
 #	define	BB_Flag_FlipU			32U	// 6th bit
 #	define	BB_Flag_Rotate			64U	// 7th bit
+#	define	BB_Flag_Size2			128U	// 8th bit
 #endif
 
 //	DrawRequest:
@@ -78,7 +76,7 @@
 
 //----------------------------------------------------------------------------
 
-vec2	get_radius(uint particleID VS_ARGS)
+vec2	get_radius(uint particleID, IN(bool) size2 VS_ARGS)
 {
 	float	enabled = 1.0f;
 
@@ -87,19 +85,17 @@ vec2	get_radius(uint particleID VS_ARGS)
 	const uint	e = LOADU(GET_RAW_BUFFER(GPUSimData), LOADU(GET_RAW_BUFFER(EnabledsOffsets), RAW_BUFFER_INDEX(GET_CONSTANT(GPUBillboardPushConstants, StreamOffsetsIndex))) + RAW_BUFFER_INDEX(particleID));
 	enabled = e != 0 ? 1.0f : 0.0f;
 #	endif
-#	if	defined(HAS_SizeFloat2)
-	return LOADF2(GET_RAW_BUFFER(GPUSimData), LOADU(GET_RAW_BUFFER(Size2sOffsets), RAW_BUFFER_INDEX(GET_CONSTANT(GPUBillboardPushConstants, StreamOffsetsIndex))) + RAW_BUFFER_INDEX(particleID * 2)) * enabled;
-#	else
+	if (size2)
+		return LOADF2(GET_RAW_BUFFER(GPUSimData), LOADU(GET_RAW_BUFFER(SizesOffsets), RAW_BUFFER_INDEX(GET_CONSTANT(GPUBillboardPushConstants, StreamOffsetsIndex))) + RAW_BUFFER_INDEX(particleID * 2)) * enabled;
+
 	float	_radius = LOADF(GET_RAW_BUFFER(GPUSimData), LOADU(GET_RAW_BUFFER(SizesOffsets), RAW_BUFFER_INDEX(GET_CONSTANT(GPUBillboardPushConstants, StreamOffsetsIndex))) + RAW_BUFFER_INDEX(particleID));
 	return vec2(_radius, _radius) * enabled;
-#	endif
 #else
-#	if	defined(HAS_SizeFloat2)
-	return LOADF2(GET_RAW_BUFFER(Size2s), RAW_BUFFER_INDEX(particleID * 2)) * enabled;
-#	else
+	if (size2)
+		return LOADF2(GET_RAW_BUFFER(Sizes), RAW_BUFFER_INDEX(particleID * 2)) * enabled;
+
 	float	_radius = LOADF(GET_RAW_BUFFER(Sizes), RAW_BUFFER_INDEX(particleID));
 	return vec2(_radius, _radius) * enabled;
-#	endif
 #endif // defined(BB_GPU_SIM)
 }
 
@@ -185,8 +181,9 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 	const bool		flipU = (flags & BB_Flag_FlipU) != 0U;
 	const bool		flipV = (flags & BB_Flag_FlipV) != 0U;
 	const bool		rotateUV = (flags & BB_Flag_Rotate) != 0U;
+	const bool		size2 = (flags & BB_Flag_Size2) != 0U;
 
-	const vec2		radius = get_radius(particleID VS_PARAMS);
+	const vec2		radius = get_radius(particleID, size2 VS_PARAMS);
 	vec3			tangent0 = vec3(0, 0, 0); // billboard side vector
 	vec3			tangent1 = vec3(0, 0, 0); // billboard fwd/stretch vector
 	vec3			planeNormal = vec3(0, 0, 0); // billboard normal vector
@@ -351,10 +348,14 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 		break;
 	}
 
+	// We need to flip the y axis to get the same result as the CPU billboarders
+#if FLIP_BILLBOARDING_AXIS
 #if BB_AxisAlignedCapsule
-	// Flip not needed
-#elif FLIP_BILLBOARDING_AXIS
-	tangent1 *= -1.0f; // We need to flip the y axis to get the same result as the CPU billboarders
+	if (billboarderType != BB_AxisAlignedCapsule) // already flip before with capsules
+		tangent1 *= -1.0f;
+#else
+	tangent1 *= -1.0f;
+#endif	// BB_AxisAlignedCapsule
 #endif
 
 #if	!defined(HAS_Trimming)
@@ -390,10 +391,14 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 	*
 	*		Indices: 1 3 0, 2 3 1, 3 5 0, 1 4 2
 	*/
-	const float		xMax = max(cornerCoords.x, 0.0f);
-	texCoords = vec2(xMax + max(cornerCoords.y - 1.0f, 0.0f), xMax + max(-cornerCoords.y - 1.0f, 0.0f));
-#else
-	/*	We want to remap the input texcoords that indicates the expand direction, into the texcoords:
+	if (billboarderType == BB_AxisAlignedCapsule)
+	{
+		const float		xMax = max(cornerCoords.x, 0.0f);
+		texCoords = vec2(xMax + max(cornerCoords.y - 1.0f, 0.0f), xMax + max(-cornerCoords.y - 1.0f, 0.0f));
+	}
+	else
+#endif	// BB_AxisAlignedCapsule
+	/*	Quads: We want to remap the input texcoords that indicates the expand direction, into the texcoords:
 	*
 	*		1		  2
 	*	  -1,1		 1,1	   0,1		 1,1
@@ -407,8 +412,9 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 	*
 	*	Indices: 1 3 0, 2 3 1
 	*/
-	texCoords = texCoords * 0.5f + 0.5f; // Remap corners from -1,1 to 0,1
-#endif
+	{
+		texCoords = texCoords * 0.5f + 0.5f; // Remap corners from -1,1 to 0,1
+	}
 
 
 #if defined(VOUTPUT_fragRawUV0)
@@ -442,36 +448,45 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 		const vec3	tangent0Norm = normalize(tangent0);
 		const vec3	tangent1Norm = normalize(tangent1);
 		const float	normalWeight = (1.0f - normalBendingFactor);
-
+		const float	upAxisStretch = abs(cornerCoords.y) - 1.0f;
+		vec3		bentNormal = vec3(0, 0, 0);
 #	if	defined (VOUTPUT_fragNormal)
 #		if BB_AxisAlignedCapsule
-		const float	upAxisStretch = abs(cornerCoords.y) - 1.0f;
-		const vec3	bentNormal = (tangent0Norm * cornerCoords.x * (1.0f - upAxisStretch) + tangent1Norm * sign(cornerCoords.y) * upAxisStretch) * normalBendingFactor;
-#		else
-		const vec3	bentNormal = (tangent0Norm * cornerCoords.x + tangent1Norm * cornerCoords.y) * normalBendingFactor;
-#		endif
-
+		if (billboarderType == BB_AxisAlignedCapsule)
+		{
+			bentNormal = (tangent0Norm * cornerCoords.x * (1.0f - upAxisStretch) + tangent1Norm * sign(cornerCoords.y) * upAxisStretch) * normalBendingFactor;
+		}
+		else
+#		endif // BB_AxisAlignedCapsule
+		{
+			bentNormal = (tangent0Norm * cornerCoords.x + tangent1Norm * cornerCoords.y) * normalBendingFactor;
+		}
 		vOutput.fragNormal = normalize(planeNormal * normalWeight + bentNormal);
 #	endif
 
 #	if	defined(VOUTPUT_fragTangent)
 #		if BB_AxisAlignedCapsule
-		const float	normalSign = sign(cornerCoords.y) - cornerCoords.y - cornerCoords.x;
-		const vec3	planeNormalForTangent = planeNormal * normalSign * normalBendingFactor;
-		const vec3	bentTangent = planeNormalForTangent + (tangent0Norm * upAxisStretch + tangent1Norm * (1.0f - upAxisStretch)) * normalBendingFactor;
-		const vec3	planeTangentWeighted = normalize(tangent0Norm + tangent1Norm) * normalWeight;
-		const float	tangentDir = flipU ? -1.0f : 1.0f;
-		const float	bitangentDir = flipU != flipV ? -1.0f : 1.0f;
-		vOutput.fragTangent = vec4(normalize(planeTangentWeighted + bentTangent) * tangentDir, bitangentDir);
-#		else
-		const vec2	tangentTexCoords = vec2(-cornerCoords.x, cornerCoords.y * sign(-cornerCoords.x));
-		const vec3	planeNormalForTangent = planeNormal * tangentTexCoords.x * normalBendingFactor;
-		const vec3	bentTangent = planeNormalForTangent + (tangent0Norm + tangent1Norm * tangentTexCoords.y) * normalBendingFactor;
-		const vec3	planeTangentWeighted = tangent0Norm * normalWeight;
-		const float tangentDir = flipU ? -1.0f : 1.0f;
-		const float	bitangentDir = flipU != flipV ? 1.0f : -1.0f;
-		vOutput.fragTangent = vec4(normalize(planeTangentWeighted + bentTangent) * tangentDir, bitangentDir);
-#		endif
+		if (billboarderType == BB_AxisAlignedCapsule)
+		{
+			const float	normalSign = sign(cornerCoords.y) - cornerCoords.y - cornerCoords.x;
+			const vec3	planeNormalForTangent = planeNormal * normalSign * normalBendingFactor;
+			const vec3	bentTangent = planeNormalForTangent + (tangent0Norm * upAxisStretch + tangent1Norm * (1.0f - upAxisStretch)) * normalBendingFactor;
+			const vec3	planeTangentWeighted = normalize(tangent0Norm + tangent1Norm) * normalWeight;
+			const float	tangentDir = flipU ? -1.0f : 1.0f;
+			const float	bitangentDir = flipU != flipV ? -1.0f : 1.0f;
+			vOutput.fragTangent = vec4(normalize(planeTangentWeighted + bentTangent) * tangentDir, bitangentDir);
+		}
+		else
+#		endif // BB_AxisAlignedCapsule
+		{
+			const vec2	tangentTexCoords = vec2(-cornerCoords.x, cornerCoords.y * sign(-cornerCoords.x));
+			const vec3	planeNormalForTangent = planeNormal * tangentTexCoords.x * normalBendingFactor;
+			const vec3	bentTangent = planeNormalForTangent + (tangent0Norm + tangent1Norm * tangentTexCoords.y) * normalBendingFactor;
+			const vec3	planeTangentWeighted = tangent0Norm * normalWeight;
+			const float tangentDir = flipU ? -1.0f : 1.0f;
+			const float	bitangentDir = flipU != flipV ? 1.0f : -1.0f;
+			vOutput.fragTangent = vec4(normalize(planeTangentWeighted + bentTangent) * tangentDir, bitangentDir);
+		}
 #	endif
 	}
 	else
@@ -481,12 +496,17 @@ void 	VertexBillboard(IN(SVertexInput) vInput, INOUT(SVertexOutput) vOutput, uin
 #	endif
 #	if	defined(VOUTPUT_fragTangent)
 #		if BB_AxisAlignedCapsule
-		const vec3	tangent0Norm = normalize(tangent0);
-		const vec3	tangent1Norm = normalize(tangent1);
-		vOutput.fragTangent = vec4(normalize(tangent0Norm + tangent1Norm) * (flipU ? -1.0f : 1.0f), flipU != flipV ? -1.0f : 1.0f);
-#		else
-		vOutput.fragTangent = vec4(normalize(tangent0) * (flipU ? -1.0f : 1.0f), flipU != flipV ? 1.0f : -1.0f);
-#		endif
+		if (billboarderType == BB_AxisAlignedCapsule)
+		{
+			const vec3	tangent0Norm = normalize(tangent0);
+			const vec3	tangent1Norm = normalize(tangent1);
+			vOutput.fragTangent = vec4(normalize(tangent0Norm + tangent1Norm) * (flipU ? -1.0f : 1.0f), flipU != flipV ? -1.0f : 1.0f);
+		}
+		else
+#		endif // BB_AxisAlignedCapsule
+		{
+			vOutput.fragTangent = vec4(normalize(tangent0) * (flipU ? -1.0f : 1.0f), flipU != flipV ? 1.0f : -1.0f);
+		}
 #	endif
 	}
 #endif	// defined(VOUTPUT_fragNormal) || defined(VOUTPUT_fragTangent)

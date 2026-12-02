@@ -28,7 +28,6 @@ SPerStageShaderName			g_OptionsShaderNames[] =
 	{ Option_VertexBillboarding, "Vertex", null, "Vertex" },
 	{ Option_Axis_C1, "C1", "C1", "C1" },
 	{ Option_Axis_C2, "C2", "C2", "C2" },
-	{ Option_Capsule, "Caps", "Caps", null },
 	{ Option_BillboardSizeFloat2, "Size2", "Size2", null },
 	{ Option_TriangleVertexBillboarding, "Tri", null, "VB" },
 	{ Option_RibbonVertexBillboarding, "Ribbon", null, "VB" },

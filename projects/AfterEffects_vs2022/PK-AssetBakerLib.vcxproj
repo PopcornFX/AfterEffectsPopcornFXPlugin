@@ -160,6 +160,8 @@
     <ClInclude Include="..\..\ExternalLibs\DX\include\dxgiformat.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Cookery.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_EffectDisassembler.h" />
+    <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_GenerationResources.h" />
+    <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_GeneratorHelpers.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven_Font.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven_HBO.h" />
@@ -180,6 +182,9 @@
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Font.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Graph.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Python.h" />
+    <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_RenderCapture.h" />
+    <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_RenderCapture_Remote.h" />
+    <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_RenderCapture_Render.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Substance.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKVX.h" />
     <ClInclude Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKVX_Constant.h" />
@@ -193,6 +198,8 @@
   <ItemGroup>
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Cookery.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_EffectDisassembler.cpp" />
+    <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_GenerationResources.cpp" />
+    <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_GeneratorHelpers.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven_Font.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_Oven_HBO.cpp" />
@@ -215,6 +222,8 @@
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Font.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Graph.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Python.cpp" />
+    <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_RenderCapture.cpp" />
+    <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_RenderCapture_Remote.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_SimInterfaces.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKTX_Substance.cpp" />
     <ClCompile Include="..\..\ExternalLibs\PK-AssetBakerLib\AssetBaker_PKVX.cpp" />

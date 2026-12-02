@@ -43,25 +43,6 @@
 __PK_SAMPLE_API_BEGIN
 //----------------------------------------------------------------------------
 
-CGizmo::CGizmo(const SGizmoGeometryDesc &geomDesc)
-:	m_Type(GizmoNone)
-,	m_SelfScale(0.13f)
-,	m_GeomDesc(geomDesc)
-,	m_Clicked(false)
-,	m_FrameLocal(false)
-,	m_AllowedModesMask(GizmoNone | GizmoShowAxis | GizmoShowAxisWithoutNames)
-,	m_ParentTransform(CFloat4x4::IDENTITY)
-,	m_ParentPureRotation(CFloat4x4::IDENTITY)
-,	m_Transform(CFloat4x4::IDENTITY)
-,	m_DeltaTransform(CFloat4x4::IDENTITY)
-,	m_TransformChanged(false)
-,	m_GrabbedAxis(0)
-,	m_HoveredAxis(0)
-{
-}
-
-//----------------------------------------------------------------------------
-
 void	CGizmo::SetParentTransform(const CFloat4x4 &transform)
 {
 	if (!IsGrabbed()) // if the user is manipulating the Gizmo, then we ignore concurrent update.
@@ -85,6 +66,7 @@ void	CGizmo::ClearOutputToUpdate()
 	{
 		m_AllowedModesMask = GizmoNone;
 		m_TargetObjects.Clear();
+		m_TargetsMergedCount = 0;
 		m_TransformChanged = false;
 	}
 }
@@ -95,8 +77,6 @@ bool	CGizmo::PushBackObject(CFloat4x4 *transform, u32 allowedModesMask /*= Gizmo
 {
 	if (IsGrabbed())
 		return false; // when grabbed, you can't add objects (even if this object is already bound).
-	if (m_TargetObjects.Full())
-		return false;
 
 	{
 		m_AllowedModesMask |= allowedModesMask;
@@ -115,8 +95,6 @@ bool	CGizmo::PushBackObject(const CFloat4x4 &transform, const fnObjectUpdate &up
 {
 	if (IsGrabbed())
 		return false; // when grabbed, you can't add objects (even if this object is already bound).
-	if (m_TargetObjects.Full())
-		return false;
 
 	{
 		m_AllowedModesMask |= allowedModesMask;
@@ -195,6 +173,7 @@ bool	CGizmo::PushBackObject(CBaseObject *object_position, u32 fieldID_position, 
 void	CGizmo::ApplyGizmoTransform()
 {
 	m_TransformChanged = false;	// Clear dirty flag (fix #6002)
+	m_TargetsMergedCount = 0;
 
 	if (m_Type == GizmoTranslating)
 	{
@@ -376,7 +355,7 @@ CFloat3	CGizmo::UnprojectPointToWorld(const CFloat3 &pixelCoords, const CFloat4x
 
 //----------------------------------------------------------------------------
 
-float	CGizmo::_GetViewScale() const
+float	SGizmoDrawState::_GetViewScale() const
 {
 	const CFloat3	viewFoward = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Forward)).xyz();
 	const CFloat3	camToPos = m_Transform.StrippedTranslations() - m_CameraPosition;
@@ -385,7 +364,7 @@ float	CGizmo::_GetViewScale() const
 
 //----------------------------------------------------------------------------
 
-float	CGizmo::_GetViewScalePre() const
+float	SGizmoDrawState::_GetViewScalePre() const
 {
 	const CFloat3	viewFoward = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Forward)).xyz();
 	const CFloat3	camToPos = m_TransformPrev.StrippedTranslations() - m_CameraPosition;
@@ -453,33 +432,26 @@ void	CGizmo::_TransformFromOutput()
 	else
 	{
 		// merge value from all objects' transform
+		if (m_TargetsMergedCount == 0)
+		{
+			m_TargetsPositionSum = CFloat3::ZERO;
+			m_TargetsRotatingCount = 0;
+		}
+		for (u32 i = m_TargetsMergedCount; i < m_TargetObjects.Count(); ++i)
+		{
+			m_TargetsPositionSum += m_TargetObjects[i].m_Transform.StrippedWAxis();
+			if ((m_TargetObjects[i].m_AllowedGizmoModes & GizmoRotating) != 0)
+				++m_TargetsRotatingCount;
+		}
+		m_TargetsMergedCount = m_TargetObjects.Count();
+
 		CFloat4x4	transformObjects = CFloat4x4::IDENTITY;
+		if (!m_TargetObjects.Empty() && m_TargetsRotatingCount <= 1)
+			transformObjects = m_TargetObjects.Last().m_Transform;
+		transformObjects.WAxis() = CFloat4::WAXIS;
 
-		{
-			u32		canRotateCount = 0;
-			for (const auto &object : m_TargetObjects)
-			{
-				transformObjects = object.m_Transform;
-				if ((object.m_AllowedGizmoModes & GizmoRotating) != 0)
-					++canRotateCount;
-			}
-			transformObjects.WAxis() = CFloat4::WAXIS;
-			if (canRotateCount > 1)
-				transformObjects = CFloat4x4::IDENTITY;
-		}
-
-		{
-			u32		canTranslateCount = 0;
-			CFloat3	posMid = CFloat3::ZERO;
-			for (const auto &object : m_TargetObjects)
-			{
-				posMid += object.m_Transform.StrippedWAxis();
-				if ((m_AllowedModesMask & GizmoTranslating) != 0)
-					++canTranslateCount;
-			}
-			if (canTranslateCount != 0)
-				transformObjects.StrippedWAxis() = posMid / canTranslateCount;
-		}
+		if (!m_TargetObjects.Empty() && (m_AllowedModesMask & GizmoTranslating) != 0)
+			transformObjects.StrippedWAxis() = m_TargetsPositionSum / m_TargetObjects.Count();
 
 		m_Transform = m_ParentTransform * transformObjects;
 	}
@@ -1427,7 +1399,7 @@ static void	_DrawText(const char *imGUIkey, const CInt2 &screenPosition, const C
 
 //----------------------------------------------------------------------------
 
-bool	CGizmoDrawer::DrawGizmo(const RHI::PCommandBuffer &cmdBuff, const CGizmo &gizmo) const
+bool	CGizmoDrawer::DrawGizmo(const RHI::PCommandBuffer &cmdBuff, const SGizmoDrawState &gizmo) const
 {
 	if (gizmo.m_Type == GizmoNone)
 		return true; // don't draw if the Gizmo mode is not set
@@ -1728,44 +1700,6 @@ bool	CGizmoDrawer::DrawGizmo(const RHI::PCommandBuffer &cmdBuff, const CGizmo &g
 
 	if (gizmo.m_Type == GizmoShowAxis)
 		return false;
-
-#if 0
-	// Extract of code (billboarding):
-
-	const CFloat4	axisSide = scale * 0.5f * gizmo.m_GeomDesc.m_LetterSize * gizmo.m_ViewTransposed.Axis(axisIndexer.x()).xyz0();
-	const CFloat4	axisUp   = scale * 0.5f * gizmo.m_GeomDesc.m_LetterSize * gizmo.m_ViewTransposed.Axis(axisIndexer.y()).xyz0();
-	const CFloat4	xpy = axisSide + axisUp;
-	const CFloat4	xmy = axisSide - axisUp;
-
-	for (u32 iAxis = 0; iAxis < 3; ++iAxis)
-	{
-		// ...
-
-		const CFloat4	center_ClipSpace = gizmo.m_ViewProj.TransformVector(center);
-		const CFloat2	center_ScreenSpace = center_ClipSpace.xy() / center_ClipSpace.w();
-		const CFloat2	centerPixelSnap_ScreenSpace = PKFloor(gizmo.m_ContextSize * center_ScreenSpace) / gizmo.m_ContextSize;
-		const CFloat4	centerPixelSnap_ClipSpace = CFloat4(centerPixelSnap_ScreenSpace * center_ClipSpace.w(), center_ClipSpace.zw());
-		const CFloat4	centerPixelSnap = gizmo.m_InvViewProj.TransformVector(centerPixelSnap_ClipSpace).xyz1();
-
-		Positions[letterCount * 6 + 0] = centerPixelSnap - xpy;
-		Positions[letterCount * 6 + 1] = centerPixelSnap + xmy;
-		Positions[letterCount * 6 + 2] = centerPixelSnap + xpy;
-		Positions[letterCount * 6 + 3] = centerPixelSnap + xpy;
-		Positions[letterCount * 6 + 4] = centerPixelSnap - xmy;
-		Positions[letterCount * 6 + 5] = centerPixelSnap - xpy;
-
-		const u32	iAxisP1 = iAxis + 1;
-		UVs[letterCount * 6 + 0].xy() = CFloat2(iAxis, 1.f) / 3.f;
-		UVs[letterCount * 6 + 1].xy() = CFloat2(iAxisP1, 1.f) / 3.f;
-		UVs[letterCount * 6 + 2].xy() = CFloat2(iAxisP1, 0.f) / 3.f;
-		UVs[letterCount * 6 + 3].xy() = CFloat2(iAxisP1, 0.f) / 3.f;
-		UVs[letterCount * 6 + 4].xy() = CFloat2(iAxis, 0.f) / 3.f;
-		UVs[letterCount * 6 + 5].xy() = CFloat2(iAxis, 1.f) / 3.f;
-
-		// ...
-	}
-#endif
-
 #endif // GIZMODRAWER_USE_IMGUI == 1
 
 	return true;

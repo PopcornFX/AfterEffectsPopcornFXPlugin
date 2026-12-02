@@ -117,7 +117,7 @@ void	FillEditorDebugParticleInputVertexBuffers(	TArray<RHI::SVertexInputBufferDe
 	else if (shaderMode == ParticleDebugShader_Selection)
 	{
 		// IsSelected
-		if (bbType == ParticleDebugBT_Mesh || bbType == ParticleDebugBT_Light)
+		if ((bbType == ParticleDebugBT_Mesh && !gpuStorage) || bbType == ParticleDebugBT_Light)
 			inputVertexBuffers.PushBack(RHI::SVertexInputBufferDesc(RHI::PerInstanceInput, sizeof(float)));
 		else if (bbType == ParticleDebugBT_Billboard ||
 				 bbType >= ParticleDebugBT_GeomBillboarding_C0)
@@ -289,7 +289,7 @@ void	FillEditorDebugParticleShaderBindings(	RHI::SShaderBindings &bindings,
 			bindings.m_ConstantSets.PushBack(PKSample::SConstantDrawRequests::GetConstantSetLayout(Renderer_Billboard));
 
 
-		if (bbType >= ParticleDebugBT_VertexBillboarding_Trimming_C0 && bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2)
+		if (bbType >= ParticleDebugBT_VertexBillboarding_Trimming_C0 && bbType <= ParticleDebugBT_VertexBillboarding_Trimming_C2)
 			bindings.m_ConstantSets.PushBack(SConstantAtlasKey::GetAtlasConstantSetLayout());
 
 		{
@@ -303,40 +303,22 @@ void	FillEditorDebugParticleShaderBindings(	RHI::SShaderBindings &bindings,
 		if (shaderDescription != null)
 			shaderDescription->m_VertexOutput.PushBack(RHI::SVertexOutput("fragColor", RHI::TypeFloat4));
 
-		RHI::EVarType	sizeType = RHI::TypeFloat;
-
-		if ((bbType >= ParticleDebugBT_VertexBillboarding_SizeFloat2_C0 &&
-			 bbType <= ParticleDebugBT_VertexBillboarding_SizeFloat2_C2) ||
-			(bbType >= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C0 &&
-			 bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2))
-		{
-			bindings.m_Defines.PushBack(RHI::SShaderDefine(RHI::VertexShaderStage, "HAS_SizeFloat2"));
-			sizeType = RHI::TypeFloat2;
-		}
 		if (!rendererTriangle)
 		{
 			if (gpuStorage)
 			{
-				if (sizeType == RHI::TypeFloat2)
-					streamOffsetsSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Size2sOffsets"));
-				else
-					streamOffsetsSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("SizesOffsets"));
+				streamOffsetsSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("SizesOffsets"));
 			}
 			else
 			{
-				if (sizeType == RHI::TypeFloat2)
-					simDataSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Size2s"));
-				else
-					simDataSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Sizes"));
+				simDataSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Sizes"));
 			}
 
 			bindings.m_Defines.PushBack(RHI::SShaderDefine(RHI::VertexShaderStage, "BB_FeatureC0"));
 		}
 
 		if (bbType == ParticleDebugBT_VertexBillboarding_C0 || bbType == ParticleDebugBT_VertexBillboarding_C2 ||
-			bbType == ParticleDebugBT_VertexBillboarding_SizeFloat2_C0 || bbType == ParticleDebugBT_VertexBillboarding_SizeFloat2_C2 ||
-			bbType == ParticleDebugBT_VertexBillboarding_Trimming_C0 || bbType == ParticleDebugBT_VertexBillboarding_Trimming_C2 ||
-			bbType == ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C0 || bbType == ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2)
+			bbType == ParticleDebugBT_VertexBillboarding_Trimming_C0 || bbType == ParticleDebugBT_VertexBillboarding_Trimming_C2)
 		{
 			if (gpuStorage)
 				streamOffsetsSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("RotationsOffsets"));
@@ -346,8 +328,6 @@ void	FillEditorDebugParticleShaderBindings(	RHI::SShaderBindings &bindings,
 
 		// If > C1
 		if ((bbType >= ParticleDebugBT_VertexBillboarding_C1 && bbType <= ParticleDebugBT_VertexBillboarding_C2) ||
-			(bbType >= ParticleDebugBT_VertexBillboarding_SizeFloat2_C1 && bbType <= ParticleDebugBT_VertexBillboarding_SizeFloat2_C2) ||
-			(bbType >= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C1 && bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2) ||
 			(bbType >= ParticleDebugBT_VertexBillboarding_Trimming_C1 && bbType <= ParticleDebugBT_VertexBillboarding_Trimming_C2))
 		{
 			bindings.m_Defines.PushBack(RHI::SShaderDefine(RHI::VertexShaderStage, "BB_FeatureC1"));
@@ -357,8 +337,8 @@ void	FillEditorDebugParticleShaderBindings(	RHI::SShaderBindings &bindings,
 			else
 				simDataSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Axis0s"));
 
-			if (bbType == ParticleDebugBT_VertexBillboarding_SizeFloat2_C2 || bbType == ParticleDebugBT_VertexBillboarding_C2 ||
-				bbType == ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2 || bbType == ParticleDebugBT_VertexBillboarding_Trimming_C2)
+			if (bbType == ParticleDebugBT_VertexBillboarding_C2 ||
+				bbType == ParticleDebugBT_VertexBillboarding_Trimming_C2)
 			{
 				bindings.m_Defines.PushBack(RHI::SShaderDefine(RHI::VertexShaderStage, "BB_FeatureC2"));
 				if (gpuStorage)
@@ -369,7 +349,7 @@ void	FillEditorDebugParticleShaderBindings(	RHI::SShaderBindings &bindings,
 		}
 
 		if (bbType >= ParticleDebugBT_VertexBillboarding_Trimming_C0 &&
-			bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2)
+			bbType <= ParticleDebugBT_VertexBillboarding_Trimming_C2)
 		{
 			bindings.m_Defines.PushBack(RHI::SShaderDefine(RHI::VertexShaderStage, "HAS_Trimming"));
 			if (gpuStorage)
@@ -660,7 +640,7 @@ void	AddEditorDebugVertexBBParticleDefinition(TArray<SShaderCombination> &shader
 	shaders.Last().m_VertexShader = "DebugParticleVertexBB.vert";
 	shaders.Last().m_FragmentShader = "DebugDrawColor.frag";
 
-	for (u32 bbType = ParticleDebugBT_VertexBillboarding_C0; bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2; ++bbType)
+	for (u32 bbType = ParticleDebugBT_VertexBillboarding_C0; bbType <= ParticleDebugBT_VertexBillboarding_Trimming_C2; ++bbType)
 	{
 		FillEditorDebugParticleShaderBindings(description.m_Bindings, ParticleDebugShader_White, static_cast<EParticleDebugBillboarderType>(bbType), false, &description);
 		PK_VERIFY(shaders.Last().m_ShaderDescriptions.PushBack(description).Valid()); // PUSH SHADER DESCRIPTION
@@ -707,7 +687,7 @@ void	AddEditorDebugVertexBBParticleDefinition(TArray<SShaderCombination> &shader
 	shaders.Last().m_VertexShader = "DebugParticleVertexBB.vert";
 	shaders.Last().m_FragmentShader = "DebugDrawColor.frag";
 
-	for (u32 bbType = ParticleDebugBT_VertexBillboarding_C0; bbType <= ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2; ++bbType)
+	for (u32 bbType = ParticleDebugBT_VertexBillboarding_C0; bbType <= ParticleDebugBT_VertexBillboarding_Trimming_C2; ++bbType)
 	{
 		FillEditorDebugParticleShaderBindings(description.m_Bindings, ParticleDebugShader_White, static_cast<EParticleDebugBillboarderType>(bbType), true, &description);
 		shaders.Last().m_ShaderDescriptions.PushBack(description); // PUSH SHADER DESCRIPTION
@@ -764,7 +744,7 @@ void	AddEditorDebugGeomBBParticleDefinition(TArray<SShaderCombination> &shaders)
 	description.m_FragmentOutput.Last().m_Type = RHI::FlagRGBA;
 
 	shaders.PushBack();
-	shaders.Last().m_VertexShader = "DebugParticleGeom_CPU.vert";
+	shaders.Last().m_VertexShader = "DebugParticleGeom.vert";
 	shaders.Last().m_GeometryShader = "DebugParticleGeom.geom";
 	shaders.Last().m_FragmentShader = "DebugDrawColor.frag";
 
@@ -782,7 +762,7 @@ void	AddEditorDebugGeomBBParticleDefinition(TArray<SShaderCombination> &shaders)
 
 	// GPU vertex shader changes, there is no DrawRequestId
 	shaders.PushBack();
-	shaders.Last().m_VertexShader = "DebugParticleGeom_GPU.vert";
+	shaders.Last().m_VertexShader = "DebugParticleGeom.vert";
 	shaders.Last().m_GeometryShader = "DebugParticleGeom.geom";
 	shaders.Last().m_FragmentShader = "DebugDrawColor.frag";
 

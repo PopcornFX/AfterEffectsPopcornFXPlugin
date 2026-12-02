@@ -210,7 +210,7 @@ protected:
 public:
 	// GPU Sim
 #if (PK_PARTICLES_UPDATER_USE_D3D12 != 0 || PK_PARTICLES_UPDATER_USE_D3D11 != 0)
-	static bool								SimDispatchMask(const PopcornFX::CParticleDescriptor *descriptor, PopcornFX::SSimDispatchHint &outHint);
+	static bool								SimDispatchCPUFallback(const PopcornFX::CParticleDescriptor *descriptor);
 	void									D3D12_EnqueueTask(const PopcornFX::PParticleUpdaterTaskD3D12 &task);
 #endif
 

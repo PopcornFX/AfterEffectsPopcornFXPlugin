@@ -35,6 +35,17 @@
 
 #include "SampleUtils.h"
 
+#if	defined(PK_LINUX) || defined(PK_MACOSX)
+#	define	PK_SHADER_COMPILE_LOCK_FLOCK	1
+#	include <errno.h>
+#	include <fcntl.h>
+#	include <sys/file.h>
+#	include <sys/stat.h>
+#	include <unistd.h>
+#else
+#	define	PK_SHADER_COMPILE_LOCK_FLOCK	0
+#endif
+
 __PK_SAMPLE_API_BEGIN
 //----------------------------------------------------------------------------
 
@@ -233,13 +244,150 @@ void	CShaderCompilation::Clear()
 
 //----------------------------------------------------------------------------
 
+#if	(PK_SHADER_COMPILE_LOCK_FLOCK != 0)
+static int	_FlockOpen(const CString &physicalPath)
+{
+	for (u32 attempt = 0; attempt < 8; ++attempt)
+	{
+		const int	fd = open(physicalPath.Data(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+		if (fd < 0)
+			return -1;
+		if (flock(fd, LOCK_EX | LOCK_NB) != 0)
+		{
+			close(fd);
+			return -1;
+		}
+		struct stat	locked;
+		struct stat	current;
+		if (fstat(fd, &locked) == 0 && stat(physicalPath.Data(), &current) == 0 &&
+			locked.st_dev == current.st_dev && locked.st_ino == current.st_ino)	// Else unlinked meanwhile: released, or removed as stale by a waiter
+			return fd;
+		close(fd);
+	}
+	return -1;
+}
+
+// Blocks until the owner unlocks: false when it died without releasing the lock, which is removed here
+static bool	_FlockWaitForRelease(const CString &physicalPath)
+{
+	const int	fd = open(physicalPath.Data(), O_RDONLY | O_CLOEXEC);	// Never creates it: ENOENT means already released
+	if (fd < 0)
+		return true;
+	int	lockResult;
+	do
+	{
+		lockResult = flock(fd, LOCK_SH);
+	} while (lockResult != 0 && errno == EINTR);
+	struct stat	locked;
+	struct stat	current;
+	const bool	stale = lockResult == 0 && fstat(fd, &locked) == 0 && stat(physicalPath.Data(), &current) == 0 &&
+						locked.st_dev == current.st_dev && locked.st_ino == current.st_ino;	// Release() unlinks it before unlocking
+	if (stale)
+		unlink(physicalPath.Data());
+	close(fd);
+	return !stale;
+}
+
+static CString	_PhysicalLockPath(IFileSystem *fs, const CString &path, bool pathNotVirtual)
+{
+	return pathNotVirtual ? path : fs->VirtualToPhysical(path, IFileSystem::Access_ReadWriteCreate);
+}
+#endif
+
+//----------------------------------------------------------------------------
+
+bool	CShaderCompileLock::TryAcquire(IFileSystem *fs, const CString &path, bool pathNotVirtual)
+{
+	PK_ASSERT(m_FileSystem == null);
+#if	(PK_SHADER_COMPILE_LOCK_FLOCK != 0)
+	const CString	physicalPath = _PhysicalLockPath(fs, path, pathNotVirtual);
+	if (!physicalPath.Empty())
+	{
+		m_Fd = _FlockOpen(physicalPath);
+		if (m_Fd < 0)
+			return false;
+		m_FileSystem = fs;
+		m_Path = physicalPath;
+		return true;
+	}
+#endif
+	if (fs->Exists(path, pathNotVirtual))
+		return false;
+	m_Stream = fs->OpenStream(path, IFileSystem::Access_ReadWriteCreate, pathNotVirtual);
+	if (m_Stream == null)
+		return false;
+	m_Stream->Flush();
+	m_FileSystem = fs;
+	m_Path = path;
+	m_PathNotVirtual = pathNotVirtual;
+	return true;
+}
+
+//----------------------------------------------------------------------------
+
+void	CShaderCompileLock::Release()
+{
+	if (m_FileSystem == null)
+		return;
+#if	(PK_SHADER_COMPILE_LOCK_FLOCK != 0)
+	if (m_Fd >= 0)
+	{
+		unlink(m_Path.Data());	// Before unlocking, so a waiter never locks a file that is about to go away
+		close(m_Fd);
+		m_Fd = -1;
+	}
+#endif
+	if (m_Stream != null)
+	{
+		m_Stream->Close();
+		m_Stream = null;
+		m_FileSystem->FileDelete(m_Path, m_PathNotVirtual);
+	}
+	m_FileSystem = null;
+}
+
+//----------------------------------------------------------------------------
+
+bool	CShaderCompileLock::WaitForRelease(IFileSystem *fs, const CString &path, bool pathNotVirtual)
+{
+	if (!fs->Exists(path, pathNotVirtual))
+		return false;
+
+#if	(PK_SHADER_COMPILE_LOCK_FLOCK != 0)
+	const CString	physicalPath = _PhysicalLockPath(fs, path, pathNotVirtual);
+	if (!physicalPath.Empty())
+	{
+		if (_FlockWaitForRelease(physicalPath))
+			return true;
+		CLog::Log(PK_WARN, "Removed the stale shader compilation lock '%s'", path.Data());
+		return false;
+	}
+#endif
+	float	nextStaleCheck = 60.0f;
+	CTimer	timer;
+	timer.Start();
+	while (fs->Exists(path, pathNotVirtual))
+	{
+		if (timer.Read() > nextStaleCheck)
+		{
+			if (fs->FileDelete(path, pathNotVirtual))	// on Windows fail if the owner holds it open
+			{
+				CLog::Log(PK_WARN, "Removed the stale shader compilation lock '%s'", path.Data());
+				return false;
+			}
+			nextStaleCheck += 1.0f;
+		}
+		CCurrentThread::Sleep(50);
+	}
+	return true;
+}
+
+//----------------------------------------------------------------------------
+
 bool	CShaderCompilation::Exec(RHI::EGraphicalApi api, IFileSystem *controller)
 {
 	//in this function checking if the path is absolute, as it's legit to compile/load shaders outside of the PopcornFX project (ie. After-Effects plugin relies on this)
 	const CString	lockFileName = m_OutputPath + ".lock";
-	if (controller->Exists(lockFileName))
-		return true; // Already compiling
-
 	const CString	dstFolder = CFilePath::StripFilename(m_OutputPath);
 	bool			result = controller->CreateDirectoryChainIFN(dstFolder, CFilePath::IsAbsolute(dstFolder));
 	if (!result)
@@ -247,48 +395,27 @@ bool	CShaderCompilation::Exec(RHI::EGraphicalApi api, IFileSystem *controller)
 		CLog::Log(PK_ERROR, "Couldn't create directory chain '%s' when trying to compile shader '%s'", dstFolder.Data(), m_OutputPath.Data());
 		return false;
 	}
-	bool		lockFileIsAbsolute = CFilePath::IsAbsolute(lockFileName);
-	PFileStream	lockFile = controller->OpenStream(lockFileName, IFileSystem::Access_ReadWriteCreate, lockFileIsAbsolute);
-	if (lockFile == null)
+	CShaderCompileLock	lock;
+	if (!lock.TryAcquire(controller, lockFileName, CFilePath::IsAbsolute(lockFileName)))
 		return true; // Already compiling
-	lockFile->Flush(); // Should not be needed
 
 	controller->FileDelete(m_OutputPath, CFilePath::IsAbsolute(m_OutputPath)); // Delete destination file to force flush file
 
 	// Additional lock file for meta objects: A same shader hash is shared with all graphics API (so we can't use 'lockFileName')
 	// If we don't lock like so, an effect compiled for several graphics API fails with errors because async CShaderCompilation are trying to write to the same .meta file.
 	// Ideally, this should be done earlier, per hash instead of per shader/API, but the shaders compilation submission isn't designed like so
-	PFileStream	metaLockFile = null;
-	CString		metaLockFileName;
-	bool		metaLockFilePathIsAbsolute = CFilePath::IsAbsolute(metaLockFileName);
+	CShaderCompileLock	metaLock;
 	if (!m_ShaderMetaFilePath.Empty())
 	{
-		metaLockFileName = m_ShaderMetaFilePath + ".lock";
-		m_GenerateMetaShaderFile = !controller->Exists(metaLockFileName, metaLockFilePathIsAbsolute);
-		if (m_GenerateMetaShaderFile)
-		{
-			metaLockFile = controller->OpenStream(metaLockFileName, IFileSystem::Access_ReadWriteCreate, metaLockFilePathIsAbsolute);
-			if (metaLockFile == null)
-				m_GenerateMetaShaderFile = false;
-			else
-				metaLockFile->Flush(); // Should not be needed
-		}
+		const CString	metaLockFileName = m_ShaderMetaFilePath + ".lock";
+		m_GenerateMetaShaderFile = metaLock.TryAcquire(controller, metaLockFileName, CFilePath::IsAbsolute(metaLockFileName));
 	}
 
 	result &=	Partial(api, GenerationStage, controller) &&
 				Partial(api, CompilationStage, controller);
 
-	if (m_GenerateMetaShaderFile)
-	{
-		PK_ASSERT(metaLockFile != null);
-		PK_ASSERT(!metaLockFileName.Empty());
-		metaLockFile->Close();
-		controller->FileDelete(metaLockFileName, metaLockFilePathIsAbsolute);
-	}
-
-	lockFile->Close();
-	controller->FileDelete(lockFileName, lockFileIsAbsolute);
-
+	metaLock.Release();
+	lock.Release();
 	return result;
 }
 

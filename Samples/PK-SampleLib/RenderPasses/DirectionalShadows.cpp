@@ -367,7 +367,76 @@ void	CDirectionalShadows::_ExtendCasterBBox(CAABB &caster, const CAABB &receiver
 
 //----------------------------------------------------------------------------
 
-bool	CDirectionalShadows::InitFrameUpdateSceneInfo(const CFloat3 &lightDir, ECoordinateFrame drawFrame, CShaderLoader &loader, const PKSample::SMesh &backdrop, bool castShadows)
+void	CDirectionalShadows::_CreateMeshBBox(const PKSample::SMesh *mesh, const bool castShadows)
+{
+	// Transform each corner of the meshes AABB in light transform space and recompute AABB:
+	for (u32 instanceIdx = 0; instanceIdx < mesh->m_Transforms.Count(); ++instanceIdx)
+	{
+		const CFloat4x4	meshTransform = mesh->m_Transforms[instanceIdx];
+
+		for (u32 meshIdx = 0; meshIdx < mesh->m_MeshBatches.Count(); ++meshIdx)
+		{
+			const CAABB		meshBBox = mesh->m_MeshBatches[meshIdx].m_BBox;
+			if (meshBBox.Valid())
+			{
+
+				AddBBox(meshBBox, m_MeshToDrawFrame * meshTransform, castShadows);
+			}
+		}
+	}
+}
+
+//----------------------------------------------------------------------------
+
+void	CDirectionalShadows::_DrawMeshShadow(const RHI::PCommandBuffer &cmdBuff, const PKSample::SMesh *mesh) const
+{
+	// Push matrices as constants
+	CFloat4x4	meshVertexConstant;
+
+	const u32	instanceCount = mesh->m_Transforms.Count();
+	for (u32 iInstance = 0; iInstance < instanceCount; ++iInstance)
+	{
+		// Model matrix
+		const CFloat4x4	meshTransforms = m_MeshToDrawFrame * mesh->m_Transforms[iInstance];
+		meshVertexConstant = meshTransforms;
+
+		cmdBuff->PushConstant(&meshVertexConstant, 0);
+		for (u32 j = 0; j < mesh->m_MeshBatches.Count(); ++j)
+		{
+			const PKSample::SMesh::SMeshBatch	&curBatch = mesh->m_MeshBatches[j];
+			RHI::PGpuBuffer						vBuffer = null;
+
+			// curBatch can be either static or skinned batch, most of the time it won't be animated
+			PK_ASSERT(curBatch.m_Instances.Empty() || iInstance < curBatch.m_Instances.Count());
+			// If this instance has valid skinned data, render with those vb, otherwise render the bindpose
+			if (curBatch.m_Instances.Empty() || !curBatch.m_Instances[iInstance].m_HasValidSkinnedData)
+				vBuffer = curBatch.m_BindPoseVertexBuffers;
+			else
+				vBuffer = curBatch.m_Instances[iInstance].m_SkinnedVertexBuffers;
+
+			if (!PK_VERIFY(vBuffer != null && curBatch.m_BindPoseVertexBuffers != null))
+				continue;
+
+			const RHI::PGpuBuffer		vertexBuffers[] = { vBuffer };
+			const u32					offsets[] = { curBatch.m_PositionsOffset };
+
+			cmdBuff->BindVertexBuffers(vertexBuffers, offsets);
+			cmdBuff->BindIndexBuffer(curBatch.m_IndexBuffer, 0, curBatch.m_IndexSize);
+
+			cmdBuff->DrawIndexed(0, 0, curBatch.m_IndexCount);
+		}
+	}
+}
+
+//----------------------------------------------------------------------------
+
+bool	CDirectionalShadows::InitFrameUpdateSceneInfo(	const CFloat3 &lightDir,
+														ECoordinateFrame drawFrame,
+														CShaderLoader &loader,
+														const PKSample::SMesh &backdrop,
+														bool castShadows,
+														const TArray<const PKSample::SMesh*> &additionalCasters,
+														const TArray<const PKSample::SMesh*> &additionalReceivers)
 {
 	if (m_DrawCoordFrame != drawFrame)
 		m_DrawCoordFrame = drawFrame;
@@ -409,20 +478,12 @@ bool	CDirectionalShadows::InitFrameUpdateSceneInfo(const CFloat3 &lightDir, ECoo
 		CCoordinateFrame::BuildTransitionFrame(m_BackdropCoordFrame, m_DrawCoordFrame, m_MeshToDrawFrame);
 	}
 
-	// Transform each corner of the meshes AABB in light transform space and recompute AABB:
-	for (u32 instanceIdx = 0; instanceIdx < backdrop.m_Transforms.Count(); ++instanceIdx)
-	{
-		const CFloat4x4	meshTransform = backdrop.m_Transforms[instanceIdx];
+	_CreateMeshBBox(&backdrop, castShadows);
 
-		for (u32 meshIdx = 0; meshIdx < backdrop.m_MeshBatches.Count(); ++meshIdx)
-		{
-			const CAABB		meshBBox = backdrop.m_MeshBatches[meshIdx].m_BBox;
-			if (meshBBox.Valid())
-			{
-				AddBBox(meshBBox, m_MeshToDrawFrame * meshTransform, castShadows);
-			}
-		}
-	}
+	for (const SMesh *add : additionalCasters)
+		_CreateMeshBBox(add, true);
+	for (const SMesh *add : additionalReceivers)
+		_CreateMeshBBox(add, false);
 	return true;
 }
 
@@ -621,7 +682,10 @@ bool		CDirectionalShadows::IsAnySliceValidForDraw() const
 
 //----------------------------------------------------------------------------
 
-bool	CDirectionalShadows::BeginDrawShadowRenderPass(const RHI::PCommandBuffer &cmdBuff, u32 cascadeIdx, const PKSample::SMesh *backdrop)
+bool	CDirectionalShadows::BeginDrawShadowRenderPass(	const RHI::PCommandBuffer &cmdBuff,
+														u32 cascadeIdx,
+														const PKSample::SMesh *backdrop,
+														const TArray<const PKSample::SMesh*> &additionalBackdrops)
 {
 	// Begin render pass:
 	const RHI::SFrameBufferClearValue	clearValues[3] =
@@ -643,7 +707,7 @@ bool	CDirectionalShadows::BeginDrawShadowRenderPass(const RHI::PCommandBuffer &c
 	cmdBuff->SetViewport(CInt2(0, 0), viewportSize, CFloat2(0, 1));
 	cmdBuff->SetScissor(CInt2(0), viewportSize);
 
-	if (backdrop == null)
+	if (backdrop == null && additionalBackdrops.Empty())
 		return true;
 
 	// Draw the meshes:
@@ -656,44 +720,20 @@ bool	CDirectionalShadows::BeginDrawShadowRenderPass(const RHI::PCommandBuffer &c
 
 	cmdBuff->BindConstantSets(constSets);
 
-	// Push matrices as constants
-	CFloat4x4	meshVertexConstant;
-
-	const u32	instanceCount = backdrop->m_Transforms.Count();
-	for (u32 iInstance = 0; iInstance < instanceCount; ++iInstance)
+	if (backdrop != null)
 	{
-		// Model matrix
-		const CFloat4x4	meshTransforms = m_MeshToDrawFrame * backdrop->m_Transforms[iInstance];
-		meshVertexConstant = meshTransforms;
-
-		cmdBuff->PushConstant(&meshVertexConstant, 0);
-		for (u32 j = 0; j < backdrop->m_MeshBatches.Count(); ++j)
-		{
-			const PKSample::SMesh::SMeshBatch	&curBatch = backdrop->m_MeshBatches[j];
-			RHI::PGpuBuffer						vBuffer = null;
-
-			// curBatch can be either static or skinned batch, most of the time it won't be animated
-			PK_ASSERT(curBatch.m_Instances.Empty() || iInstance < curBatch.m_Instances.Count());
-			// If this instance has valid skinned data, render with those vb, otherwise render the bindpose
-			if (curBatch.m_Instances.Empty() || !curBatch.m_Instances[iInstance].m_HasValidSkinnedData)
-				vBuffer = curBatch.m_BindPoseVertexBuffers;
-			else
-				vBuffer = curBatch.m_Instances[iInstance].m_SkinnedVertexBuffers;
-
-			if (!PK_VERIFY(vBuffer != null && curBatch.m_BindPoseVertexBuffers != null))
-				continue;
-
-			const RHI::PGpuBuffer		vertexBuffers[] = { vBuffer };
-			const u32					offsets[] = { curBatch.m_PositionsOffset };
-
-			cmdBuff->BindVertexBuffers(vertexBuffers, offsets);
-			cmdBuff->BindIndexBuffer(curBatch.m_IndexBuffer, 0, curBatch.m_IndexSize);
-
-			cmdBuff->DrawIndexed(0, 0, curBatch.m_IndexCount);
-		}
+		_DrawMeshShadow(cmdBuff, backdrop);
 	}
+
+	for (const SMesh *add : additionalBackdrops)
+	{
+		_DrawMeshShadow(cmdBuff, add);
+	}
+	
 	return true;
 }
+
+//----------------------------------------------------------------------------
 
 bool	CDirectionalShadows::EndDrawShadowRenderPass(const RHI::PCommandBuffer &cmdBuff, u32 cascadeIdx)
 {

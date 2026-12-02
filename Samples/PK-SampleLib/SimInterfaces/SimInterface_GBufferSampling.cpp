@@ -205,7 +205,7 @@ namespace	SimInterfaces
 			if (!PK_VERIFY(_d3d12Buffer != null))
 				return false;
 			return	bindingHeap.BindConstantBufferView(d3d12Context.m_Device, _d3d12Buffer, context.m_Location) &&
-					bindingHeap.KeepResourceReference(_d3d12Buffer);
+					bindingHeap.KeepResourceReference(_d3d12Buffer, context.m_Location);
 		}
 #endif // (PK_PARTICLES_UPDATER_USE_D3D12 != 0)
 		PK_ASSERT_NOT_REACHED();
@@ -282,7 +282,7 @@ namespace	SimInterfaces
 
 			const DXGI_FORMAT	dxgiFormat = RHI::D3DConversion::PopcornToD3DPixelFormat(texture->GetFormat());
 			return	bindingHeap.BindTextureShaderResourceView(d3d12Context.m_Device, _d3d12Texture, context.m_Location, dxgiFormat, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING) &&
-					bindingHeap.KeepResourceReference(_d3d12Texture);
+					bindingHeap.KeepResourceReference(_d3d12Texture, context.m_Location);
 		}
 #endif // (PK_PARTICLES_UPDATER_USE_D3D12 != 0)
 		PK_ASSERT_NOT_REACHED();

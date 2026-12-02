@@ -39,15 +39,9 @@ enum	EParticleDebugBillboarderType
 	ParticleDebugBT_VertexBillboarding_C0,								// No axis constraint, 4 vertex generated
 	ParticleDebugBT_VertexBillboarding_C1,								// 1 axis constraint, 4 vertex generated
 	ParticleDebugBT_VertexBillboarding_C2,								// 2 axis constraint, 4 vertex generated
-	ParticleDebugBT_VertexBillboarding_SizeFloat2_C0,					// No axis constraint, 4 vertex generated, size float2
-	ParticleDebugBT_VertexBillboarding_SizeFloat2_C1,					// 1 axis constraint, 4 vertex generated, size float2
-	ParticleDebugBT_VertexBillboarding_SizeFloat2_C2,					// 2 axis constraint, 4 vertex generated, size float2
 	ParticleDebugBT_VertexBillboarding_Trimming_C0,						// No axis constraint, 4 vertex generated
 	ParticleDebugBT_VertexBillboarding_Trimming_C1,						// 1 axis constraint, 4 vertex generated
 	ParticleDebugBT_VertexBillboarding_Trimming_C2,						// 2 axis constraint, 4 vertex generated
-	ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C0,			// No axis constraint, 4 vertex generated, size float2
-	ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C1,			// 1 axis constraint, 4 vertex generated, size float2
-	ParticleDebugBT_VertexBillboarding_Trimming_SizeFloat2_C2,			// 2 axis constraint, 4 vertex generated, size float2
 	ParticleDebugBT_VertexBillboarding_Ribbon_C0,						// No axis constraint
 	ParticleDebugBT_VertexBillboarding_Ribbon_C1,						// 1 axis constraint
 	ParticleDebugBT_TriangleVertexBillboarding,							// Triangles

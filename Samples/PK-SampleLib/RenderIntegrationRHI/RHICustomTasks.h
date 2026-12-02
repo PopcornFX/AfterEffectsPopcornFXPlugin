@@ -281,6 +281,8 @@ RHI::PGpuBuffer	GetIsSelectedBuffer(const SEffectParticleSelectionView &selectio
 RHI::PGpuBuffer	GetIsSelectedBuffer(const SEffectParticleSelectionView &selectionView, const Drawers::SMesh_DrawRequest &dr);
 RHI::PGpuBuffer	GetIsSelectedBuffer(const SEffectParticleSelectionView &selectionView, const Drawers::STriangle_DrawRequest &dr);
 
+RHI::PConstantSet	CreateSelectionConstantSet(const RHI::PApiManager &apiManager, const RHI::PGpuBuffer &isSelectedBuffer, const char *bufferName = "Selections");
+
 //----------------------------------------------------------------------------
 __PK_SAMPLE_API_END
 

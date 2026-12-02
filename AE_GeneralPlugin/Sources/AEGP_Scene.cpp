@@ -504,7 +504,7 @@ bool	CAAEScene::Update(SAAEIOData &AAEData)
 
 	_FillAdditionnalDataForRender();
 
-#if _DEBUG
+#if defined(_DEBUG)
 	auto v = m_ParticleMediumCollection->Stats();
 #endif
 	return true;
@@ -1055,7 +1055,7 @@ bool	CAAEScene::_SetupMediumCollection()
 	m_ParticleMediumCollection->m_OnUpdateComplete += FastDelegate<void(CParticleMediumCollection*)>(this, &CAAEScene::_OnUpdateComplete);
 
 	m_ParticleMediumCollection->EnableBounds(true);
-	m_ParticleMediumCollection->EnableLocalizedPages(true, false);
+	m_ParticleMediumCollection->AllowLocalizedPages(true);
 
 #if 0
 #if PK_PARTICLES_UPDATER_USE_D3D12 != 0
@@ -1072,9 +1072,8 @@ bool	CAAEScene::_SetupMediumCollection()
 
 			if (updateManager->GetUpdateManager_GPU()->BindContext(context))
 			{
-				// Enables GPU simulation but does not force it
-
-				m_ParticleMediumCollection->SetSimDispatchMaskCallback(CParticleMediumCollection::CbSimDispatchMask(&SimDispatchMask));
+				// Controls when the GPU sim flag should be ignored and the layer should use CPU sim instead (unsupported renderers)
+				m_ParticleMediumCollection->SetSimDispatchFallbackOnCPUCallback(CParticleMediumCollection::CbSimDispatchFallbackOnCPU(&SimDispatchCPUFallback));
 			}
 		}
 	}
@@ -2019,7 +2018,7 @@ void	CAAEScene::_FillAdditionnalDataForRender()
 //----------------------------------------------------------------------------
 
 #if (PK_PARTICLES_UPDATER_USE_D3D12 != 0 || PK_PARTICLES_UPDATER_USE_D3D11 != 0)
-bool	CAAEScene::SimDispatchMask(const PopcornFX::CParticleDescriptor *descriptor, PopcornFX::SSimDispatchHint &outHint)
+bool	CAAEScene::SimDispatchCPUFallback(const PopcornFX::CParticleDescriptor *descriptor)
 {
 	const PopcornFX::SParticleDeclaration	&decl = descriptor->ParticleDeclaration();
 	// Tell PopcornFX Runtime that our code does not handle any of the following renderers on GPU:
@@ -2030,14 +2029,9 @@ bool	CAAEScene::SimDispatchMask(const PopcornFX::CParticleDescriptor *descriptor
 		!decl.m_TriangleRenderers.Empty() ||
 		!decl.m_DecalRenderers.Empty())
 	{
-		outHint.m_AllowedDispatchMask &= ~(1 << PopcornFX::SSimDispatchHint::Location_GPU);	// can't draw any of these on the GPU
+		return true;
 	}
-	// if we are allowed on GPU, prefer GPU, otherwise prefer CPU:
-	if (outHint.m_AllowedDispatchMask & (1 << PopcornFX::SSimDispatchHint::Location_GPU))
-		outHint.m_PreferredDispatchMask = (1 << PopcornFX::SSimDispatchHint::Location_GPU);
-	else
-		outHint.m_PreferredDispatchMask = (1 << PopcornFX::SSimDispatchHint::Location_CPU);
-	return true;
+	return false;
 }
 
 //----------------------------------------------------------------------------

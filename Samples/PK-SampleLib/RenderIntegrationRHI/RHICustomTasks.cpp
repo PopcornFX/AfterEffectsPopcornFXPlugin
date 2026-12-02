@@ -16,6 +16,7 @@
 
 #include <pk_particles/include/Storage/MainMemory/storage_ram.h>
 #include <pk_particles/include/Storage/MainMemory/storage_ram_stream.h>
+#include <pk_rhi/include/AllInterfaces.h>
 
 __PK_SAMPLE_API_BEGIN
 //----------------------------------------------------------------------------
@@ -705,6 +706,20 @@ RHI::PGpuBuffer	 GetIsSelectedBuffer(const SEffectParticleSelectionView &selecti
 			return s.m_DstBuffer;
 	}
 	return null;
+}
+
+//----------------------------------------------------------------------------
+
+RHI::PConstantSet	CreateSelectionConstantSet(const RHI::PApiManager &apiManager, const RHI::PGpuBuffer &isSelectedBuffer, const char *bufferName)
+{
+	RHI::SConstantSetLayout	layout(RHI::VertexShaderMask);
+	layout.AddConstantsLayout(RHI::SRawBufferDesc(bufferName));
+	RHI::PConstantSet	constantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("Selection Constant Set"), layout);
+	if (!PK_VERIFY(constantSet != null) ||
+		!PK_VERIFY(constantSet->SetConstants(isSelectedBuffer, 0)))
+		return null;
+	constantSet->UpdateConstantValues();
+	return constantSet;
 }
 
 //----------------------------------------------------------------------------

@@ -22,6 +22,8 @@
 
 // Node (Alex) : this is temporary until we find a better way to handle built-in elements
 #include "pk_particles/include/ps_nodegraph_frontend_renderers.h"
+#include "pk_particles/include/ps_effect.h"
+#include "pk_particles/include/ps_event_map.h"
 #include "pk_render_helpers/include/render_features/rh_features_basic.h"
 #include "pk_render_helpers/include/draw_requests/rh_billboard.h"
 #include "pk_render_helpers/include/draw_requests/rh_ribbon.h"
@@ -194,12 +196,9 @@ namespace	MaterialToRHI
 					break;
 				case BillboardMode_AxisAligned:
 				case BillboardMode_AxisAlignedSpheroid:
-					shaderOptions_Geom |= Option_Axis_C1;
-					shaderOptions_Vertex |= Option_Axis_C1;
-					break;
 				case BillboardMode_AxisAlignedCapsule:
 					shaderOptions_Geom |= Option_Axis_C1;
-					shaderOptions_Vertex |= Option_Axis_C1 | Option_Capsule;
+					shaderOptions_Vertex |= Option_Axis_C1;
 					break;
 				case BillboardMode_PlaneAligned:
 					shaderOptions_Geom |= Option_Axis_C2;
@@ -214,8 +213,8 @@ namespace	MaterialToRHI
 				const bool							size2Enabled = size2Enable != null ? size2Enable->ValueB() : false;
 				if (size2Enabled) // must match with SBillboard_BillboardingRequest::m_SizeFloat2
 				{
+					// no size2 permutation on Vertex-BB
 					shaderOptions_Geom |= Option_BillboardSizeFloat2;
-					shaderOptions_Vertex |= Option_BillboardSizeFloat2;
 				}
 
 				const SRendererFeaturePropertyValue	*trimming = rendererBillboard->m_Declaration.FindProperty(BasicRendererProperties::SID_Atlas_Trimming());
@@ -223,6 +222,7 @@ namespace	MaterialToRHI
 				if (trimmingEnabled)
 				{
 					shaderOptions_Vertex |= Option_Trimming;
+					// trimming not implemented on Geom-BB
 				}
 
 				// TODO: would be better to know if atlas would needed or not
@@ -1090,18 +1090,17 @@ namespace	MaterialToRHI
 				const RHI::EShaderStage	shaderStage = geomBB ? RHI::GeometryShaderStage : RHI::VertexShaderStage;
 				const bool				hasAtlas = atlas;// && (options & Option_BillboardAtlas);
 
-				// Size (float) / SizeFloat2 (float2) -> geomSize (float2) -> POSITION
-				RHI::EVarType	sizeType = RHI::TypeFloat;
-				u32				sizeStride = sizeof(float);
-
-				if (options & Option_BillboardSizeFloat2)
-				{
-					sizeType = RHI::TypeFloat2;
-					sizeStride = sizeof(CFloat2);
-					outShaderBindings.m_Defines.PushBack(RHI::SShaderDefine(shaderStage, "HAS_SizeFloat2"));
-				}
 				if (geomBB)
 				{
+					// Size/Size2
+					RHI::EVarType	sizeType = RHI::TypeFloat;
+					u32				sizeStride = sizeof(float);
+					if (options & Option_BillboardSizeFloat2)
+					{
+						sizeType = RHI::TypeFloat2;
+						sizeStride = sizeof(CFloat2);
+						outShaderBindings.m_Defines.PushBack(RHI::SShaderDefine(shaderStage, "HAS_SizeFloat2"));
+					}
 					success &= outShaderBindings.m_InputAttributes.PushBack(RHI::SVertexAttributeDesc("Size", shaderLocationBinding, sizeType, vBufferLocationBinding)).Valid();
 					success &= outVertexInputBuffer.PushBack(RHI::SVertexInputBufferDesc(RHI::PerVertexInput, sizeStride)).Valid();
 					++shaderLocationBinding;
@@ -1116,17 +1115,11 @@ namespace	MaterialToRHI
 				{
 					if (gpuStorage)
 					{
-						if (sizeType == RHI::TypeFloat2)
-							success &= streamOffsetsConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("Size2sOffsets"));
-						else
-							success &= streamOffsetsConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("SizesOffsets"));
+						success &= streamOffsetsConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("SizesOffsets"));
 					}
 					else
 					{
-						if (sizeType == RHI::TypeFloat2)
-							success &= simDataConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("Size2s"));
-						else
-							success &= simDataConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("Sizes"));
+						success &= simDataConstantSet->AddConstantsLayout(RHI::SRawBufferDesc("Sizes"));
 					}
 				}
 				// Rotation -> geomRotation -> POSITION
@@ -1216,8 +1209,6 @@ namespace	MaterialToRHI
 					}
 					success &= outShaderBindings.m_Defines.PushBack(RHI::SShaderDefine(shaderStage, "BB_FeatureC1")).Valid();
 				}
-				if ((options & Option_Axis_C1) && (options & Option_Capsule))
-					outShaderBindings.m_Defines.PushBack(RHI::SShaderDefine(shaderStage, "BB_FeatureC1_Capsule"));
 				if ((options & Option_Axis_C2) != 0)
 				{
 					// Axis1 -> geomAxis1 -> POSITION
@@ -1905,6 +1896,74 @@ namespace	MaterialToRHI
 			return compilation.Exec();
 		return false;
 	}
+
+	//----------------------------------------------------------------------------
+	// blocking compile must wait for the other compile to finish in order to respect dependency chain if needed
+
+	static bool	_WaitForConcurrentCompile(IFileSystem *fs, const CString &outputPath)
+	{
+		const CString	lockPath = outputPath + ".lock";
+		const bool		absolute = CFilePath::IsAbsolute(lockPath);
+		if (!CShaderCompileLock::WaitForRelease(fs, lockPath, absolute))
+			return false;
+		// The other process failed: compile it here to report the errors
+		return fs->Exists(outputPath, absolute);
+	}
+
+	//----------------------------------------------------------------------------
+
+	bool	CompileEffectShaders(	const CParticleEffect				&effect,
+									const CString						&shaderSourceFolder,
+									const SShaderCompilationSettings	&settings,
+									HBO::CContext						*context)
+	{
+		const PCEventConnectionMap	eventConnectionMap = effect.EventConnectionMap();
+		if (eventConnectionMap == null)
+		{
+			CLog::Log(PK_ERROR, "Effect '%s' must be compiled before compiling its shaders", effect.FilePath().Data());
+			return false;
+		}
+
+		const CRHIShadersCompilationFileSystem	fs(context->FileController());
+		TArray<CString>							compiledShaders;
+		bool									success = true;
+		for (const CEventConnectionMap::SLayerDefinition &layerDef : eventConnectionMap->m_LayerSlots)
+		{
+			for (const PRendererDataBase &renderer : layerDef.m_ParentDescriptor->Renderers())
+			{
+				if (renderer->m_RendererType == Renderer_Invalid ||
+					renderer->m_RendererType == Renderer_Sound)
+					continue;
+
+				SCompileArg	compileArg(renderer->m_RendererType, shaderSourceFolder);
+				if (!compileArg.InitFromRendererData(renderer, context) ||
+					!compileArg.ComputeSourceShadersTimestamps(renderer->m_Declaration.m_MaterialPath, fs))
+				{
+					success = false;
+					continue;
+				}
+
+				CMaterialCompilation	compilation(compileArg, settings, context);
+				if (!compilation.BuildShaderFilesList())
+				{
+					success = false;
+					continue;
+				}
+				for (u32 i = 0; i < compilation.ShaderCount(); ++i)
+				{
+					const CString	&shaderName = compilation.GetShaderName(i);
+					if (compiledShaders.Contains(shaderName))
+						continue;
+					if (!PK_VERIFY(compiledShaders.PushBack(shaderName).Valid()))
+						return false;
+					if (_WaitForConcurrentCompile(context->FileController(), shaderName))
+						continue;
+					success &= compilation.Partial(i);
+				}
+			}
+		}
+		return success;
+	}
 #endif // (PK_MAT2RHI_CAN_COMPILE != 0)
 
 	//----------------------------------------------------------------------------
@@ -2041,70 +2100,58 @@ namespace	MaterialToRHI
 		// Basic geoms:
 		Option_VertexPassThrough | Option_VertexBillboarding,
 		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C1,
-		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule,
 		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C2,
 
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding,
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1,
-		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule,
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2,
 
 		// Geom trimming:
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding,
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C1,
-		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule,
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C2,
 
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding,
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1,
-		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule,
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2,
 
 #if (PK_PARTICLES_UPDATER_USE_GPU != 0)
 		// Basic geoms:
 		Option_VertexPassThrough | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 
 		// Basic geoms:
 		Option_VertexPassThrough | Option_GPUSort | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 
 		// Basic geoms:
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 
 		// Basic geoms:
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 		// Geoms size float2:
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_GPUStorage,
-		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule | Option_GPUStorage,
 		Option_VertexPassThrough | Option_Trimming | Option_GPUSort | Option_BillboardSizeFloat2 | Option_VertexBillboarding | Option_Axis_C2 | Option_GPUStorage,
 
 #endif // (PK_PARTICLES_UPDATER_USE_GPU != 0)

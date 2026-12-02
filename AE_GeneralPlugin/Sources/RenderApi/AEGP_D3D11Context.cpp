@@ -311,6 +311,7 @@ bool	CAAED3D11Context::SetAsCurrent(void *deviceContext)
 
 bool	CAAED3D11Context::FillRenderBuffer(PRefCountedMemoryBuffer dstBuffer, RHI::PFrameBuffer srcBuffer, RHI::EPixelFormat format, u32 width, u32 height, u32 rowLength)
 {
+	(void)srcBuffer;
 	(void)rowLength;
 
 	PK_SCOPEDPROFILE();

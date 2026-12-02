@@ -78,10 +78,38 @@ struct	SGizmoGeometryDesc
 
 //----------------------------------------------------------------------------
 
-class	CGizmo
+struct	SGizmoDrawState
+{
+	bool			IsGrabbed() const { return m_Clicked; }
+
+	float			_GetViewScale() const; // scale of the Gizmo, so it will always have the same size on the screen.
+	float			_GetViewScalePre() const;
+
+	EGizmoType				m_Type = GizmoNone;
+	float					m_SelfScale = 0.13f;
+	SGizmoGeometryDesc		m_GeomDesc;
+	bool					m_Clicked = false;
+	u32						m_AllowedModesMask = GizmoNone | GizmoShowAxis | GizmoShowAxisWithoutNames;
+
+	CFloat4x4				m_TransformPrev = CFloat4x4::IDENTITY;		// save of "m_Transform" while the Gizmo is grabbed (in world-space)
+	CFloat4x4				m_Transform = CFloat4x4::IDENTITY;			// current-transform of the Gizmo (in world-space)
+	CFloat4x4				m_TransformRotating[4] = { CFloat4x4::IDENTITY, CFloat4x4::IDENTITY, CFloat4x4::IDENTITY, CFloat4x4::IDENTITY };	// specific transforms for the rotation handles (x,y,z axis + screen-space)
+
+	CUint4					m_GrabbedAxis = CUint4::ZERO; // x,y,z and screen-space
+	CUint4					m_HoveredAxis = CUint4::ZERO; // x,y,z and screen-space
+
+	CFloat2					m_ContextSize = CFloat2::ZERO;
+	CFloat3					m_CameraPosition = CFloat3::ZERO;
+	CFloat4x4				m_ViewTransposed = CFloat4x4::IDENTITY;
+	CFloat4x4				m_ViewProj = CFloat4x4::IDENTITY;
+};
+
+//----------------------------------------------------------------------------
+
+class	CGizmo : public SGizmoDrawState
 {
 public:
-	CGizmo(const SGizmoGeometryDesc &geomDesc = SGizmoGeometryDesc());
+	CGizmo(const SGizmoGeometryDesc &geomDesc = SGizmoGeometryDesc()) { m_GeomDesc = geomDesc; }
 	~CGizmo() {}
 
 	void			SetMode(EGizmoType mode) { if (!IsGrabbed()) m_Type = mode; }
@@ -96,7 +124,6 @@ public:
 	bool			PushBackObject(const CFloat4x4 &transform, const fnObjectUpdate &updateFromTransform,  u32 allowedModesMask = GizmoTranslating | GizmoRotating | GizmoScaling); // Bind a transform and a update-function with the gizmo.
 	bool			PushBackObject(CBaseObject *object_position, u32 fieldID_position, CBaseObject *object_eulerOrientation, u32 fieldID_eulerOrientation); // Helper with HBO Objects
 #endif
-	bool			IsGrabbed() const { return m_Clicked; }
 	bool			TransformChanged() const { return m_TransformChanged; }
 	void			ApplyGizmoTransform(); // On this call, for all bound objects, their transform is written to the new values (or the update-function is called with the new values).
 
@@ -112,8 +139,6 @@ private:
 	static CFloat2	ProjectPointOnScreen(const CFloat3 &point, const CFloat4x4 &mvp, const CUint2 &screenSize);
 	static CFloat3	UnprojectPointToWorld(const CFloat3 &pixelCoords, const CFloat4x4 &inverseMVP, const CUint2 &screenSize);
 
-	float			_GetViewScale() const; // scale of the Gizmo, so it will always have the same size on the screen.
-	float			_GetViewScalePre() const;
 	void			_TransformReset();
 	void			_TransformFromOutput(); // compute the m_Transform and other intern transforms from the outputs values
 	void			_TransformComputeRotating();
@@ -121,22 +146,14 @@ private:
 
 
 	// State
-	EGizmoType				m_Type;
-	CFloat3					m_MouseWorldPositionPrev;
-	float					m_SelfScale;
-	SGizmoGeometryDesc		m_GeomDesc;
-	bool					m_Clicked;
-	bool					m_FrameLocal;	// false to keep the gizmo in the global frame, true to have the gizmo follow the local frame
-											// in fact, other frames could be definied (euler-frame, global-after-parent, ...)
-	u32						m_AllowedModesMask;
+	CFloat3					m_MouseWorldPositionPrev = CFloat3::ZERO;
+	bool					m_FrameLocal = false;	// false to keep the gizmo in the global frame, true to have the gizmo follow the local frame
+													// in fact, other frames could be definied (euler-frame, global-after-parent, ...)
 
 	// Transforms
-	CFloat4x4				m_ParentTransform;			// transform that defines the "world-space"
-	CFloat4x4				m_ParentPureRotation;		// the rotationnal-part of m_ParentTransform
-	CFloat4x4				m_TransformPrev;			// save of "m_Transform" while the Gizmo is grabbed (in world-space)
-	CFloat4x4				m_Transform;				// current-transform of the Gizmo (in world-space)
-	CFloat4x4				m_DeltaTransform;			// Transform that converts "m_TransformPrev" to "m_Transform" (in world-space)
-	CFloat4x4				m_TransformRotating[4];		// specific transforms for the rotation handles (x,y,z axis + screen-space)
+	CFloat4x4				m_ParentTransform = CFloat4x4::IDENTITY;	// transform that defines the "world-space"
+	CFloat4x4				m_ParentPureRotation = CFloat4x4::IDENTITY;	// the rotationnal-part of m_ParentTransform
+	CFloat4x4				m_DeltaTransform = CFloat4x4::IDENTITY;		// Transform that converts "m_TransformPrev" to "m_Transform" (in world-space)
 
 	// Output
 	struct	STargetObject
@@ -155,14 +172,14 @@ private:
 		STargetObject(const CFloat4x4 &tr, const fnObjectUpdate &fn, u32 allowedGizmoModes) : m_Transform(tr), m_UpdateFnct(fn), m_AllowedGizmoModes(allowedGizmoModes) {}
 #endif
 	};
-	TStaticCountedArray<STargetObject, 32>		m_TargetObjects; // Used a "Static-Counted-Array" to prevent crash with MSVC build, when the array is being relocated on growth.
+	TArraySafe<STargetObject>	m_TargetObjects; // "Safe" array: STargetObject may hold a std::function that  cannot be relocated
+	CFloat3					m_TargetsPositionSum = CFloat3::ZERO;
+	u32						m_TargetsRotatingCount = 0;
+	u32						m_TargetsMergedCount = 0;
 
-	bool					m_TransformChanged;		// true when transform values have been modified
+	bool					m_TransformChanged = false;		// true when transform values have been modified
 
 	// Events
-	CUint4					m_GrabbedAxis; // x,y,z and screen-space
-	CUint4					m_HoveredAxis; // x,y,z and screen-space
-
 	void		_CheckSelection(CUint4 &outSelection, const CInt2 &mouseScreenPosition, CFloat3 *outPosition = null);
 	void		_CheckSelectionRoot(const CRay &ray, CUint4 &outSelectionAxis, CFloat3 *outPosition = null);
 	void		_CheckSelectionQuads(const CRay &ray, CUint4 &outSelectionAxis, CFloat3 *outPosition = null);
@@ -170,13 +187,7 @@ private:
 	void		_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CFloat3 *outPosition = null);
 
 	// Save viewport and camera info
-	CFloat2					m_ContextSize;
-	CFloat3					m_CameraPosition;
-	CFloat4x4				m_ViewTransposed;
-	CFloat4x4				m_ViewProj;
-	CFloat4x4				m_InvViewProj;
-
-	friend class CGizmoDrawer;
+	CFloat4x4				m_InvViewProj = CFloat4x4::IDENTITY;
 };
 
 //----------------------------------------------------------------------------
@@ -207,7 +218,7 @@ public:
 
 	bool		CreateVertexBuffer(	const RHI::PApiManager &apiManager);
 
-	bool		DrawGizmo(const RHI::PCommandBuffer &cmdBuff, const CGizmo &gizmo) const;
+	bool		DrawGizmo(const RHI::PCommandBuffer &cmdBuff, const SGizmoDrawState &gizmo) const;
 
 private:
 	RHI::PRenderState	m_Solid;

@@ -506,23 +506,25 @@ PF_Err	CPluginInterface::SmartRender(SAAEIOData &AAEData)
 	{
 		switch (descriptor->m_Type)
 		{
-		case Attribute_Parameters_Bool1:
-		case Attribute_Parameters_Bool2:
-		case Attribute_Parameters_Bool3:
-		case Attribute_Parameters_Bool4:
+		case AttributeType_Bool1:
+		case AttributeType_Bool2:
+		case AttributeType_Bool3:
+		case AttributeType_Bool4:
 			UpdateBoolAttribute(AAEData, descriptor, uiVisibility);
 			break;
-		case Attribute_Parameters_Int1:
-		case Attribute_Parameters_Int2:
-		case Attribute_Parameters_Int3:
-		case Attribute_Parameters_Int4:
+		case AttributeType_Int1:
+		case AttributeType_Int2:
+		case AttributeType_Int3:
+		case AttributeType_Int4:
 			UpdateIntAttribute(AAEData, descriptor, uiVisibility);
 			break;
-		case Attribute_Parameters_Float1:
-		case Attribute_Parameters_Float2:
-		case Attribute_Parameters_Float3:
-		case Attribute_Parameters_Float4:
+		case AttributeType_Float1:
+		case AttributeType_Float2:
+		case AttributeType_Float3:
+		case AttributeType_Float4:
 			UpdateFloatAttribute(AAEData, descriptor, uiVisibility);
+			break;
+		default:
 			break;
 		}
 		{
@@ -611,15 +613,15 @@ bool	Debug_IsInterfaceRelevant(EAttributeParameterType current, EAttributeType a
 	}
 	if (attribute >= AttributeType_Bool1 && attribute <= AttributeType_Bool4)
 	{
-		return (current >= AttributeType_Bool1 && current <= attribute);
+		return (current >= Attribute_Parameters_Bool1 && current - Attribute_Parameters_Bool1 <= attribute - AttributeType_Bool1);
 	}
 	if (attribute >= AttributeType_Int1 && attribute <= AttributeType_Int4)
 	{
-		return (current >= AttributeType_Int1 && current <= attribute);
+		return (current >= Attribute_Parameters_Int1 && current - Attribute_Parameters_Int1 <= attribute - AttributeType_Int1);
 	}
 	if (attribute >= AttributeType_Float1 && attribute <= AttributeType_Float4)
 	{
-		return (current >= AttributeType_Float1 && current <= attribute);
+		return (current >= Attribute_Parameters_Float1 && current - Attribute_Parameters_Float1 <= attribute - AttributeType_Float1);
 	}
 	return false;
 }
@@ -917,7 +919,7 @@ A_Err	CPluginInterface::_RegisterAttributeInstancePlugin(SAAEIOData &AAEData, PF
 	{
 		m_AttributeData[id]->m_IsDefault = sequenceData->m_IsDefault;
 	}
-	return A_Err_NONE;;
+	return err;
 }
 
 //----------------------------------------------------------------------------

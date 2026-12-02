@@ -331,6 +331,17 @@ char			*pk_getcwd(char *buf, size_t size)
 	return buf;
 }
 
+// MCPP builds include paths from its working directory and expects it absolute, like a real getcwd
+CString			pk_absolute_cwd(const CString &dir)
+{
+	if (CFilePath::IsAbsolute(dir))
+		return dir;
+	char	processCwd[PATHMAX + 1];
+	if (PK_GET_CWD(processCwd, (int)sizeof(processCwd)) == null)
+		return dir;
+	return CFilePath::Purified(CString(processCwd) / dir);
+}
+
 int				pk_getc(SIOHandle *stream)
 {
 	if (stream->m_Handler != null)

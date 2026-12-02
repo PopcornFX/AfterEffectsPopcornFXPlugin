@@ -18,6 +18,7 @@
 #include "WindowContext/SdlContext/SdlContext.h"
 #include "WindowContext/OffscreenContext/OffscreenContext.h"
 #include "ApiContext/IApiContext.h"
+#include "ApiContext/ApiContextFactory.h"
 #include "ApiContext/Metal/MetalContextFactory.h"
 #include <pk_rhi/include/AllInterfaces.h>
 #include <pk_rhi/include/null/NullApiManager.h>
@@ -108,96 +109,7 @@ CAbstractGraphicScene::~CAbstractGraphicScene()
 
 bool	CAbstractGraphicScene::Init(RHI::EGraphicalApi api, bool forceDirectDraw/* = false*/, const CString &windowTitle /*= CString::EmptyString*/, bool renderOffscreen/* = false*/, const CUint2 &windowSize/* = CUint2(800, 600)*/)
 {
-#if	(PK_BUILD_WITH_SDL != 0)
-	if (renderOffscreen)
-		m_WindowContext = PK_NEW(COffscreenContext);
-	else
-		m_WindowContext = PK_NEW(CSdlContext);
-#elif defined(PK_DURANGO) && !defined(PK_GDK)
-	m_WindowContext = PK_NEW(CDurangoApplicationContext);
-#elif defined(PK_GDK)
-	if (renderOffscreen)
-		m_WindowContext = PK_NEW(COffscreenContext);
-	else
-		m_WindowContext = PK_NEW(CGdkWindowContext);
-#elif defined(PK_NX)
-	if (renderOffscreen)
-		m_WindowContext = PK_NEW(COffscreenContext);
-	else
-		m_WindowContext = PK_NEW(CNXApplicationContext);
-		
-#endif
-	if (api == RHI::GApi_Null)
-	{
-		m_ApiContext = null;
-		m_ApiManager = PK_NEW(RHI::CNullApiManager);
-	}
-#if (PK_BUILD_WITH_VULKAN_SUPPORT != 0)
-	else if (api == RHI::GApi_Vulkan)
-	{
-		m_ApiContext = PK_NEW(CVulkanContext);
-		m_ApiManager = PK_NEW(RHI::CVulkanApiManager);
-	}
-#endif
-#if (PK_BUILD_WITH_METAL_SUPPORT != 0)
-	else if (api == RHI::GApi_Metal)
-	{
-		// We use a factory for metal because we cannot include the metal headers in cpp files (only in objc .mm files)
-		m_ApiContext = MetalFactory::CreateContext();
-		m_ApiManager = MetalFactory::CreateApiManager();
-	}
-#endif
-#if (PK_BUILD_WITH_OGL_SUPPORT != 0)
-	else if (api == RHI::GApi_OES)
-	{
-		m_ApiContext = PK_NEW(CGLContext(CGLContext::GL_OpenGLES));
-		m_ApiManager = PK_NEW(RHI::COpenGLApiManager);
-	}
-	else if (api == RHI::GApi_OpenGL)
-	{
-		m_ApiContext = PK_NEW(CGLContext(CGLContext::GL_OpenGL));
-		m_ApiManager = PK_NEW(RHI::COpenGLApiManager);
-	}
-#endif
-#if	(PK_BUILD_WITH_ORBIS_SUPPORT != 0)
-	else if (api == RHI::GApi_Orbis)
-	{
-		m_WindowContext = PK_NEW(COrbisApplicationContext);
-		m_ApiContext = PK_NEW(COrbisGraphicContext);
-		m_ApiManager = PK_NEW(RHI::COrbisApiManager);
-	}
-#endif
-#if	(PK_BUILD_WITH_UNKNOWN2_SUPPORT != 0)
-	else if (api == RHI::GApi_UNKNOWN2)
-	{
-		m_WindowContext = PK_NEW(CUNKNOWN2ApplicationContext);
-		m_ApiContext = PK_NEW(CUNKNOWN2GraphicContext);
-		m_ApiManager = PK_NEW(RHI::CUNKNOWN2ApiManager);
-	}
-#endif
-#if	(PK_BUILD_WITH_D3D12_SUPPORT != 0)
-	else if (api == RHI::GApi_D3D12)
-	{
-#	if defined(PK_DURANGO) || defined(PK_SCARLETT)
-		m_ApiContext = PK_NEW(CD3D12DurangoGraphicContext);
-#	else
-		m_ApiContext = PK_NEW(CD3D12Context);
-#	endif // defined(PK_DURANGO)
-		m_ApiManager = PK_NEW(RHI::CD3D12ApiManager);
-	}
-#endif // (PK_BUILD_WITH_D3D12_SUPPORT != 0)
-#if	(PK_BUILD_WITH_D3D11_SUPPORT != 0)
-	else if (api == RHI::GApi_D3D11)
-	{
-# if		defined(PK_DURANGO)
-		m_ApiContext = PK_NEW(CD3D11DurangoGraphicContext);
-# else
-		m_ApiContext = PK_NEW(CD3D11Context);
-# endif
-		m_ApiManager = PK_NEW(RHI::CD3D11ApiManager);
-	}
-#endif // (PK_BUILD_WITH_D3D11_SUPPORT != 0)
-	else
+	if (!CreateApiContext(api, renderOffscreen, m_WindowContext, m_ApiContext, m_ApiManager))
 	{
 		PK_ASSERT_NOT_REACHED();
 	}

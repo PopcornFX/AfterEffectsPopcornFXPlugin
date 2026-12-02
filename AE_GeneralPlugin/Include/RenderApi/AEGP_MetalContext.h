@@ -61,7 +61,7 @@ public:
 
 	virtual bool	InitIFN()				override;
 
-	virtual bool	SetAsCurrent(void *deviceContext) { (void)deviceContext; return true; };
+	virtual bool	SetAsCurrent(void *deviceContext) override { (void)deviceContext; return true; };
 
 	virtual bool	CreateRenderTarget(RHI::EPixelFormat format, CUint3 size) override;
 
@@ -75,7 +75,6 @@ public:
 
 private:
 	SMetalPlatformContext					*m_Data;
-	bool									m_Parented;
 	static CAAEMetalContext 				*m_Instance;
 	RHI::SWaitAllSwapChains 				*m_LastFrameSyncInfo = null;
 };

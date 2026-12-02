@@ -314,12 +314,12 @@ bool	SSamplerShape::UpdateShape(SShapeSamplerDescriptor *aeShapeDesc)
 //----------------------------------------------------------------------------
 
 SSamplerImage::SSamplerImage()
-	: m_ImageDesc(null)
-	, m_TextureData(null)
+	: m_TextureData(null)
 	, m_Width(0)
 	, m_Height(0)
 	, m_SizeInBytes(0)
 	, m_PixelFormat(CImage::EFormat::Format_Invalid)
+	, m_ImageDesc(null)
 	, m_DensitySampler(null)
 
 {
@@ -339,7 +339,6 @@ bool	SSamplerImage::UpdateImage(SImageSamplerDescriptor *aeImageDesc)
 {
 	const u32				width = m_Width;
 	const u32				height = m_Height;
-	const u32				sizeInBytes = m_SizeInBytes;
 	const CImage::EFormat	format = m_PixelFormat;
 
 	CParticleSamplerDescriptor_Image_Default	*desc = static_cast<CParticleSamplerDescriptor_Image_Default*>(m_SamplerDescriptor.Get());
@@ -457,10 +456,10 @@ SSamplerAudio::SSamplerAudio()
 	: m_Waveform(null)
 	, m_InputSampleCount(0)
 	, m_SampleCount(0)
-	, m_Name(null)
 	, m_SoundData(null)
 	, m_SamplingType(SamplingType_Unknown)
 	, m_WaveformData(null)
+	, m_Name(null)
 	, m_BuiltThisFrame(false)
 {
 }
