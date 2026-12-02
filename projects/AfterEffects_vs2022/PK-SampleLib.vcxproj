@@ -313,6 +313,7 @@
     <ClInclude Include="..\..\ExternalLibs\imgui\stb_rect_pack.h" />
     <ClInclude Include="..\..\ExternalLibs\imgui\stb_textedit.h" />
     <ClInclude Include="..\..\ExternalLibs\imgui\stb_truetype.h" />
+    <ClInclude Include="..\..\Samples\PK-SampleLib\ApiContext\ApiContextFactory.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\ApiContext\D3D\D3D11Context.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\ApiContext\D3D\D3D12Context.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\ApiContext\IApiContext.h" />
@@ -345,6 +346,8 @@
     <ClInclude Include="..\..\Samples\PK-SampleLib\PopcornStartup\PopcornStartup.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\ProfilerRenderer.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\RHIRenderParticleSceneHelpers.h" />
+    <ClInclude Include="..\..\Samples\PK-SampleLib\RenderCapture\HeadlessApiContext.h" />
+    <ClInclude Include="..\..\Samples\PK-SampleLib\RenderCapture\RenderCaptureRenderer.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\FeatureRenderingSettings.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\MaterialToRHI.h" />
     <ClInclude Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\RHIBillboardingBatch_CPUsim.h" />
@@ -395,6 +398,7 @@
     <ClCompile Include="..\..\ExternalLibs\imgui\imgui.cpp" />
     <ClCompile Include="..\..\ExternalLibs\imgui\imgui_demo.cpp" />
     <ClCompile Include="..\..\ExternalLibs\imgui\imgui_draw.cpp" />
+    <ClCompile Include="..\..\Samples\PK-SampleLib\ApiContext\ApiContextFactory.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\ApiContext\D3D\D3D11Context.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\ApiContext\D3D\D3D12Context.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\ApiContext\OpenGL\EGLContext.cpp" />
@@ -416,6 +420,8 @@
     <ClCompile Include="..\..\Samples\PK-SampleLib\PopcornStartup\PopcornStartup.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\ProfilerRenderer.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\RHIRenderParticleSceneHelpers.cpp" />
+    <ClCompile Include="..\..\Samples\PK-SampleLib\RenderCapture\HeadlessApiContext.cpp" />
+    <ClCompile Include="..\..\Samples\PK-SampleLib\RenderCapture\RenderCaptureRenderer.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\FeatureRenderingSettings.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\MaterialToRHI.cpp" />
     <ClCompile Include="..\..\Samples\PK-SampleLib\RenderIntegrationRHI\RHIBillboardingBatch_CPUsim.cpp" />

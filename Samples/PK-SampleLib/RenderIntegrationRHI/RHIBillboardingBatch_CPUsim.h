@@ -180,6 +180,9 @@ private:
 	RHI::PApiManager		m_ApiManager;
 
 	bool					m_CapsulesDC = false;
+	bool					m_HasTrimming = false;
+	u32						m_IndicesCount = 0;
+	u32						m_VertexCount = 0;
 
 	SGpuBuffer				m_Indices; // Generated indices for sorted particles
 	TArray<SGpuBuffer>		m_PerViewIndicesBuffers;

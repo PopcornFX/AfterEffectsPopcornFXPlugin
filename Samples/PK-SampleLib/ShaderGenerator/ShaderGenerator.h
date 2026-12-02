@@ -69,6 +69,26 @@ private:
 
 //----------------------------------------------------------------------------
 
+class	CShaderCompileLock : public CNonCopyable
+{
+public:
+	~CShaderCompileLock() { Release(); }
+
+	bool	TryAcquire(IFileSystem *fs, const CString &path, bool pathNotVirtual);	// return false if an other compile holds it
+	void	Release();
+
+	static bool	WaitForRelease(IFileSystem *fs, const CString &path, bool pathNotVirtual);	// return false if not locked or a stale lock left by a killed process was removed
+
+private:
+	IFileSystem	*m_FileSystem = null;
+	CString		m_Path;
+	bool		m_PathNotVirtual = false;
+	PFileStream	m_Stream;
+	int			m_Fd = -1;	// Linux and macOS: kernel releases it when the owner dies
+};
+
+//----------------------------------------------------------------------------
+
 struct	CShaderCompilation : public CNonCopyable
 {
 private:

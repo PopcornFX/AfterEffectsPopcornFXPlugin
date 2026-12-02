@@ -1905,7 +1905,7 @@ s32			CPopcornFXWorld::_ExecSPendingAttributes(SLayerHolder *layer)
 		attribute.m_AttributeEffectRef = null;
 		spawned += 1;
 	}
-#if _DEBUG
+#if defined(_DEBUG)
 	for (u32 i = 0; i < layer->m_SPendingAttributes.Count(); ++i)
 	{
 		PK_ASSERT(!layer->m_SPendingAttributes[i].m_AttributeEffectRef);

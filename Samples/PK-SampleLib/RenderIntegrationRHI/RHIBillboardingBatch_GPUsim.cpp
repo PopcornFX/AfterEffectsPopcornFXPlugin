@@ -220,6 +220,15 @@ static bool	_CreateOrResizeGpuBufferIf(const RHI::SRHIResourceInfos &infos, bool
 
 //----------------------------------------------------------------------------
 
+static bool	_IsSameConstantSetLayout(const RHI::SConstantSetLayout &layoutA, const RHI::SConstantSetLayout &layoutB)
+{
+	return	layoutA == layoutB &&	// only compares the constants
+			layoutA.m_ShaderStagesMask == layoutB.m_ShaderStagesMask &&
+			layoutA.m_PerSetBinding == layoutB.m_PerSetBinding;
+}
+
+//----------------------------------------------------------------------------
+
 static u32	_GetVertexBillboardShaderOptions(const Drawers::SBillboard_BillboardingRequest &bbRequest, bool needGPUSort)
 {
 	u32	shaderOptions = Option_VertexBillboarding;
@@ -234,10 +243,8 @@ static u32	_GetVertexBillboardShaderOptions(const Drawers::SBillboard_Billboardi
 		break;
 	case	BillboardMode_AxisAligned:
 	case	BillboardMode_AxisAlignedSpheroid:
-		shaderOptions |= Option_Axis_C1;
-		break;
 	case	BillboardMode_AxisAlignedCapsule:
-		shaderOptions |= Option_Axis_C1 | Option_Capsule;
+		shaderOptions |= Option_Axis_C1;
 		break;
 	case	BillboardMode_PlaneAligned:
 		shaderOptions |= Option_Axis_C2;
@@ -247,8 +254,6 @@ static u32	_GetVertexBillboardShaderOptions(const Drawers::SBillboard_Billboardi
 		return 0;
 		break;
 	}
-	if (bbRequest.m_SizeFloat2)
-		shaderOptions |= Option_BillboardSizeFloat2;
 	if (bbRequest.m_HasTrimming)
 		shaderOptions |= Option_Trimming;
 	if (needGPUSort)
@@ -451,6 +456,7 @@ bool	CRHIRendererBatch_BillboardGPU_GeomBB::UnmapBuffers(SRenderContext &ctx)
 bool	CRHIRendererBatch_BillboardGPU_GeomBB::EmitDrawCall(SRenderContext &ctx, const SDrawCallDesc &toEmit)
 {
 	SRHIRenderContext	&renderContext = static_cast<SRHIRenderContext&>(ctx);
+	CScopedDrawCallsRollback	drawCallsRollback(renderContext.m_DrawOutputs.m_DrawCalls);
 
 	// !Currently, there is no batching for gpu particles!
 	// So we'll emit one draw call per draw request
@@ -651,6 +657,7 @@ bool	CRHIRendererBatch_BillboardGPU_GeomBB::EmitDrawCall(SRenderContext &ctx, co
 		Drawers::SBillboardDrawRequest	&desc = *reinterpret_cast<Drawers::SBillboardDrawRequest*>(&outDrawCall.m_PushConstants.Last());
 		desc.Setup(*bbRequest);
 	}
+	drawCallsRollback.Commit();
 	return true;
 }
 
@@ -739,20 +746,11 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::AllocBuffers(SRenderContext &ctx)
 			// 16 bits key
 			const u32	sortKeySizeInBits = 16;
 			// Init sorter if needed and allocate buffers
-			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits, m_ApiManager)) ||
+			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits)) ||
 				!PK_VERIFY(m_CameraGPUSorters[i].AllocateBuffers(m_DrawPass->m_DrawRequests[i]->RenderedParticleCount(), m_ApiManager)))
 				return false;
 		}
-		// Create compute sort key constant set
-		if (!PK_VERIFY(m_ComputeCameraSortKeysConstantSets.Reserve(drCount)))
-			return false;
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateComputeSortKeysConstantSetLayout(layout, m_SortByCameraDistance, false);
-		while (m_ComputeCameraSortKeysConstantSets.Count() < drCount)
-		{
-			RHI::PConstantSet	cs = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), layout);
-			m_ComputeCameraSortKeysConstantSets.PushBackUnsafe(cs);
-		}
+		PKSample::CreateComputeSortKeysConstantSetLayout(m_ComputeCameraSortKeysLayout, m_SortByCameraDistance, false);
 	}
 
 	// Allocate once, max number of draw requests, indexed by DC from push constant
@@ -836,13 +834,24 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::LaunchCustomTasks(SRenderContext &
 	(void)ctx;
 	const u32	drCount = m_DrawPass->m_DrawRequests.Count();
 
+	const Drawers::SBillboard_DrawRequest			*firstDr = static_cast<const Drawers::SBillboard_DrawRequest*>(m_DrawPass->m_DrawRequests.First());
+	const Drawers::SBillboard_BillboardingRequest	&bbRequest = firstDr->m_BB;
+	if (bbRequest.m_HasTrimming && bbRequest.m_Atlas != null)
+	{
+		m_HasTrimming = true;
+	}
+	m_IndicesCount = m_CapsulesDC ? 12 : (m_HasTrimming ? (bbRequest.m_Atlas->m_TrimmedVertexCount - 2) * 3 : 6);
+
+	// We don't support more vertices than 8 currently
+	PK_ASSERT(m_IndicesCount <= 18);
+
 	PK_ASSERT(m_MappedIndirectBuffer != null);
 	for (u32 dri = 0; dri < drCount; ++dri)
 	{
 		// Indirect buffer
 		m_MappedIndirectBuffer[dri].m_InstanceCount = m_DrawPass->m_DrawRequests[dri]->RenderedParticleCount(); // will be overwritten by a GPU command.
 		m_MappedIndirectBuffer[dri].m_IndexOffset = 0;
-		m_MappedIndirectBuffer[dri].m_IndexCount = m_CapsulesDC ? 12 : 6;
+		m_MappedIndirectBuffer[dri].m_IndexCount = m_IndicesCount;
 		m_MappedIndirectBuffer[dri].m_VertexOffset = 0;
 		m_MappedIndirectBuffer[dri].m_InstanceOffset = 0;
 	}
@@ -950,6 +959,7 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::UnmapBuffers(SRenderContext &ctx)
 bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, const SDrawCallDesc &toEmit)
 {
 	SRHIRenderContext	&renderContext = static_cast<SRHIRenderContext&>(ctx);
+	CScopedDrawCallsRollback	drawCallsRollback(renderContext.m_DrawOutputs.m_DrawCalls);
 
 	// !Currently, there is no batching for gpu particles!
 	// So we'll emit one draw call per draw request
@@ -998,7 +1008,9 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, 
 
 				// Constant set
 				computeDispatch.m_NeedSceneInfoConstantSet = m_SortByCameraDistance;
-				RHI::PConstantSet	computeConstantSet = m_ComputeCameraSortKeysConstantSets[dri];
+				RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), m_ComputeCameraSortKeysLayout);
+				if (!PK_VERIFY(computeConstantSet != null))
+					continue;
 				computeConstantSet->SetConstants(drStreamSizeBuffer, 0);
 				computeConstantSet->SetConstants(drStreamBuffer, 1);
 				computeConstantSet->SetConstants(m_SortByCameraDistance ? m_SimStreamOffsets_Positions.m_Buffer : m_CustomSortKeysOffsets.m_Buffer, 2);
@@ -1031,8 +1043,8 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, 
 
 			// Compute: Sort computes
 			{
-				m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer);
-				m_CameraGPUSorters[dri].AppendDispatchs(rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
+				if (m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer))
+					m_CameraGPUSorters[dri].AppendDispatches(m_ApiManager, rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
 			}
 		}
 
@@ -1050,6 +1062,9 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, 
 					!PK_VERIFY(offsetsConstantSetLayout != null) ||
 					simDataConstantSetLayout->m_Constants.Empty() ||
 					offsetsConstantSetLayout->m_Constants.Empty())
+					return false;
+
+				if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 					return false;
 
 				vertexBBSimDataConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Sim Data Constant Set"), *simDataConstantSetLayout);
@@ -1118,16 +1133,7 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, 
 			PKSample::SRHIRenderContext	&ctxEditor = *static_cast<PKSample::SRHIRenderContext*>(&ctx);
 			RHI::PGpuBuffer		bufferIsSelected = ctxEditor.Selection().HasGPUParticlesSelected() ? GetIsSelectedBuffer(ctxEditor.Selection(), *dr) : null;
 			if (bufferIsSelected != null)
-			{
-				RHI::SConstantSetLayout	selectionSetLayout(RHI::VertexShaderMask);
-				selectionSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Selections"));
-				RHI::PConstantSet	selectionConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Selection Constant Set"), selectionSetLayout);
-				if (PK_VERIFY(selectionConstantSet != null) && PK_VERIFY(selectionConstantSet->SetConstants(bufferIsSelected, 0)))
-				{
-					selectionConstantSet->UpdateConstantValues();
-					outDrawCall.m_SelectionConstantSet = selectionConstantSet;
-				}
-			}
+				outDrawCall.m_SelectionConstantSet = CreateSelectionConstantSet(m_ApiManager, bufferIsSelected);
 #endif	// (PK_HAS_PARTICLES_SELECTION != 0)
 
 			outDrawCall.m_IndexOffset = 0;
@@ -1168,6 +1174,7 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::EmitDrawCall(SRenderContext &ctx, 
 		}
 	}
 
+	drawCallsRollback.Commit();
 	return true;
 }
 
@@ -1178,30 +1185,50 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::_InitStaticBuffers()
 	// Index buffer
 	// RHI currently doesn't support DrawInstanced (without indices)
 	{
-		static const u32	indexCount = 12;
+		static const u32	indexCount = m_HasTrimming ? 18 : 12;
 		if (!_CreateOrResizeGpuBufferIf(RHI::SRHIResourceInfos("VertexBB Draw Indices Buffer"), true, m_ApiManager, m_DrawIndices, RHI::IndexBuffer, indexCount * sizeof(u16), indexCount * sizeof(u16)))
 			return false;
 		volatile u16	*indices = static_cast<u16*>(m_ApiManager->MapCpuView(m_DrawIndices.m_Buffer, 0, indexCount * sizeof(u16)));
 		if (!PK_VERIFY(indices != null))
 			return false;
+
 		indices[0] = 1;
 		indices[1] = 3;
 		indices[2] = 0;
 		indices[3] = 2;
 		indices[4] = 3;
 		indices[5] = 1;
-		indices[6] = 3;
-		indices[7] = 5;
-		indices[8] = 0;
-		indices[9] = 1;
-		indices[10] = 4;
-		indices[11] = 2;
+
+		if (m_HasTrimming)
+		{
+			indices[6] = 3;
+			indices[7] = 4;
+			indices[8] = 0;
+			indices[9] = 5;
+			indices[10] = 0;
+			indices[11] = 4;
+			indices[12] = 6;
+			indices[13] = 0;
+			indices[14] = 5;
+			indices[15] = 7;
+			indices[16] = 0;
+			indices[17] = 6;
+		}
+		else
+		{
+			indices[6] = 3;
+			indices[7] = 5;
+			indices[8] = 0;
+			indices[9] = 1;
+			indices[10] = 4;
+			indices[11] = 2;
+		}
 		m_DrawIndices.Unmap(m_ApiManager);
 	}
 
 	// TexCoords buffer
 	{
-		static const u32	uvCount = 6;
+		static const u32	uvCount = m_HasTrimming ? 8 : 6;
 		if (!_CreateOrResizeGpuBufferIf(RHI::SRHIResourceInfos("VertexBB Texcoords Buffer"), true, m_ApiManager, m_TexCoords, RHI::VertexBuffer, uvCount * sizeof(CFloat2), uvCount * sizeof(CFloat2)))
 			return false;
 		volatile float	*texCoords = static_cast<float*>(m_ApiManager->MapCpuView(m_TexCoords.m_Buffer, 0, uvCount * sizeof(CFloat2)));
@@ -1227,7 +1254,7 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::_InitStaticBuffers()
 		CRendererCacheInstance_UpdateThread		*renderCacheInstance = static_cast<CRendererCacheInstance_UpdateThread*>(m_DrawPass->m_RendererCaches.First().Get());
 		PK_ASSERT(renderCacheInstance != null);
 		const PCRendererCacheInstance	cacheInstance = renderCacheInstance->RenderThread_GetCacheInstance();
-		if (cacheInstance == null)
+		if (cacheInstance == null || cacheInstance->m_Cache == null)
 			return false;
 
 		const Drawers::SBillboard_DrawRequest			*dr = static_cast<const Drawers::SBillboard_DrawRequest*>(m_DrawPass->m_DrawRequests.First());
@@ -1241,52 +1268,68 @@ bool	CRHIRendererBatch_BillboardGPU_VertexBB::_InitStaticBuffers()
 			offsetsConstantSetLayout->m_Constants.Empty())
 			return false;
 
-		m_VertexBBOffsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), *offsetsConstantSetLayout);
-		if (!PK_VERIFY(m_VertexBBOffsetsConstantSet != null))
+		if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 			return false;
-
-		// Fill offsets constant sets.
-		u32 i = 0;
-		{
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions.m_Buffer, i++)))
-				return false;
-			if (m_SimStreamOffsets_Sizes.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Sizes.m_Buffer, i++)))
-					return false;
-			}
-			else if (m_SimStreamOffsets_Size2s.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Size2s.m_Buffer, i++)))
-					return false;
-			}
-			if (m_SimStreamOffsets_Rotations.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Rotations.m_Buffer, i++)))
-					return false;
-			}
-			if (m_SimStreamOffsets_Axis0s.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis0s.m_Buffer, i++)))
-					return false;
-			}
-			if (m_SimStreamOffsets_Axis1s.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis1s.m_Buffer, i++)))
-					return false;
-			}
-			for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
-					return false;
-			}
-		}
-		PK_ASSERT(m_VertexBBOffsetsConstantSet->GetConstantValues().Count() == i);
-		m_VertexBBOffsetsConstantSet->UpdateConstantValues();
 	}
 
+	return true;
+}
+
+//----------------------------------------------------------------------------
+
+bool	CRHIRendererBatch_BillboardGPU_VertexBB::_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout)
+{
+	if (m_VertexBBOffsetsConstantSet != null && _IsSameConstantSetLayout(offsetsConstantSetLayout, m_VertexBBOffsetsConstantSetLayout))
+		return true;
+
+	RHI::PConstantSet	offsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), offsetsConstantSetLayout);
+	if (!PK_VERIFY(offsetsConstantSet != null))
+		return false;
+
+	// Fill offsets constant sets.
+	u32 i = 0;
+	{
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions.m_Buffer, i++)))
+			return false;
+		if (m_SimStreamOffsets_Sizes.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Sizes.m_Buffer, i++)))
+				return false;
+		}
+		else if (m_SimStreamOffsets_Size2s.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Size2s.m_Buffer, i++)))
+				return false;
+		}
+		if (m_SimStreamOffsets_Rotations.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Rotations.m_Buffer, i++)))
+				return false;
+		}
+		if (m_SimStreamOffsets_Axis0s.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis0s.m_Buffer, i++)))
+				return false;
+		}
+		if (m_SimStreamOffsets_Axis1s.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis1s.m_Buffer, i++)))
+				return false;
+		}
+		for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
+				return false;
+		}
+	}
+	if (!PK_VERIFY(offsetsConstantSet->GetConstantValues().Count() == i))
+		return false;
+	offsetsConstantSet->UpdateConstantValues();
+
+	m_VertexBBOffsetsConstantSet = offsetsConstantSet;
+	m_VertexBBOffsetsConstantSetLayout = offsetsConstantSetLayout;
 	return true;
 }
 
@@ -1388,20 +1431,11 @@ bool	CRHIRendererBatch_Ribbon_GPU::AllocBuffers(SRenderContext &ctx)
 			// 16 bits key
 			const u32	sortKeySizeInBits = 16;
 			// Init sorter if needed and allocate buffers
-			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits, m_ApiManager)) ||
+			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits)) ||
 				!PK_VERIFY(m_CameraGPUSorters[i].AllocateBuffers(m_DrawPass->m_DrawRequests[i]->RenderedParticleCount(), m_ApiManager)))
 				return false;
 		}
-		// Create compute sort key constant set
-		if (!PK_VERIFY(m_ComputeCameraSortKeysConstantSets.Reserve(drCount)))
-			return false;
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateComputeSortKeysConstantSetLayout(layout, m_SortByCameraDistance, true);
-		while (m_ComputeCameraSortKeysConstantSets.Count() < drCount)
-		{
-			RHI::PConstantSet	cs = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), layout);
-			m_ComputeCameraSortKeysConstantSets.PushBackUnsafe(cs);
-		}
+		PKSample::CreateComputeSortKeysConstantSetLayout(m_ComputeCameraSortKeysLayout, m_SortByCameraDistance, true);
 	}
 
 	// Ribbon sort
@@ -1423,20 +1457,11 @@ bool	CRHIRendererBatch_Ribbon_GPU::AllocBuffers(SRenderContext &ctx)
 			!_CreateOrResizeGpuBufferIf(RHI::SRHIResourceInfos("Ribbon Sort Keys Buffer"), true, m_ApiManager, m_RibbonSortKeys[i], RHI::RawBuffer, alignedParticleCount * sortKeyStrideInBytes, alignedParticleCount * sortKeyStrideInBytes))
 			return false;
 		// Init sorter if needed and allocate buffers
-		if (!PK_VERIFY(m_RibbonGPUSorters[i].Init(sortKeySizeInBits, m_ApiManager)) ||
+		if (!PK_VERIFY(m_RibbonGPUSorters[i].Init(sortKeySizeInBits)) ||
 			!PK_VERIFY(m_RibbonGPUSorters[i].AllocateBuffers(m_DrawPass->m_DrawRequests[i]->RenderedParticleCount(), m_ApiManager)))
 			return false;
 	}
-	// Create compute sort key constant set
-	if (!PK_VERIFY(m_ComputeRibbonSortKeysConstantSets.Reserve(drCount)))
-		return false;
-	RHI::SConstantSetLayout	layout;
-	PKSample::CreateComputeRibbonSortKeysConstantSetLayout(layout);
-	while (m_ComputeRibbonSortKeysConstantSets.Count() < drCount)
-	{
-		RHI::PConstantSet	cs = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Ribbon Sort Keys Constant Set"), layout);
-		m_ComputeRibbonSortKeysConstantSets.PushBackUnsafe(cs);
-	}
+	PKSample::CreateComputeRibbonSortKeysConstantSetLayout(m_ComputeRibbonSortKeysLayout);
 
 	// Allocate once, max number of draw requests, indexed by DC from push constant
 	const u32	offsetsSizeInBytes = kMaxDrawRequestCount * sizeof(u32); // u32 offsets
@@ -1622,6 +1647,7 @@ bool	CRHIRendererBatch_Ribbon_GPU::UnmapBuffers(SRenderContext &ctx)
 bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCallDesc &toEmit)
 {
 	SRHIRenderContext	&renderContext = static_cast<SRHIRenderContext&>(ctx);
+	CScopedDrawCallsRollback	drawCallsRollback(renderContext.m_DrawOutputs.m_DrawCalls);
 
 	// !Currently, there is no batching for gpu particles!
 	// So we'll emit one draw call per draw request
@@ -1671,7 +1697,9 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 				PKSample::SRHIComputeDispatchs	computeDispatch = PKSample::SRHIComputeDispatchs();
 
 				// Constant set
-				RHI::PConstantSet	computeConstantSet = m_ComputeRibbonSortKeysConstantSets[dri];
+				RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Ribbon Sort Keys Constant Set"), m_ComputeRibbonSortKeysLayout);
+				if (!PK_VERIFY(computeConstantSet != null))
+					continue;
 				computeConstantSet->SetConstants(drStreamSizeBuffer, 0);
 				computeConstantSet->SetConstants(drStreamBuffer, 1);
 				computeConstantSet->SetConstants(m_SimStreamOffsets_SelfIDs.m_Buffer, 2);
@@ -1708,8 +1736,9 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 
 			// Compute: Sort computes
 			{
-				m_RibbonGPUSorters[dri].SetInOutBuffers(m_RibbonSortKeys[dri].m_Buffer, m_RibbonSortIndirection[dri].m_Buffer);
-				m_RibbonGPUSorters[dri].AppendDispatchs(rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
+				if (!m_RibbonGPUSorters[dri].SetInOutBuffers(m_RibbonSortKeys[dri].m_Buffer, m_RibbonSortIndirection[dri].m_Buffer) ||
+					!m_RibbonGPUSorters[dri].AppendDispatches(m_ApiManager, rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs))
+					continue;
 			}
 		}
 
@@ -1725,7 +1754,9 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 
 				// Constant set
 				computeDispatch.m_NeedSceneInfoConstantSet = m_SortByCameraDistance;
-				RHI::PConstantSet	computeConstantSet = m_ComputeCameraSortKeysConstantSets[dri];
+				RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), m_ComputeCameraSortKeysLayout);
+				if (!PK_VERIFY(computeConstantSet != null))
+					continue;
 				computeConstantSet->SetConstants(drStreamSizeBuffer, 0);
 				computeConstantSet->SetConstants(drStreamBuffer, 1);
 				computeConstantSet->SetConstants(m_SortByCameraDistance ? m_SimStreamOffsets_Positions.m_Buffer : m_CustomSortKeysOffsets.m_Buffer, 2);
@@ -1760,8 +1791,8 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 
 			// Compute: Sort computes
 			{
-				m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer);
-				m_CameraGPUSorters[dri].AppendDispatchs(rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
+				if (m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer))
+					m_CameraGPUSorters[dri].AppendDispatches(m_ApiManager, rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
 			}
 		}
 
@@ -1780,6 +1811,9 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 					!PK_VERIFY(offsetsConstantSetLayout != null) ||
 					simDataConstantSetLayout->m_Constants.Empty() ||
 					offsetsConstantSetLayout->m_Constants.Empty())
+					return false;
+
+				if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 					return false;
 
 				vertexBBSimDataConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Sim Data Constant Set"), *simDataConstantSetLayout);
@@ -1842,16 +1876,7 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 			PKSample::SRHIRenderContext	&ctxEditor = *static_cast<PKSample::SRHIRenderContext*>(&ctx);
 			RHI::PGpuBuffer		bufferIsSelected = ctxEditor.Selection().HasGPUParticlesSelected() ? GetIsSelectedBuffer(ctxEditor.Selection(), *dr) : null;
 			if (bufferIsSelected != null)
-			{
-				RHI::SConstantSetLayout	selectionSetLayout(RHI::VertexShaderMask);
-				selectionSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Selections"));
-				RHI::PConstantSet	selectionConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Selection Constant Set"), selectionSetLayout);
-				if (PK_VERIFY(selectionConstantSet != null) && PK_VERIFY(selectionConstantSet->SetConstants(bufferIsSelected, 0)))
-				{
-					selectionConstantSet->UpdateConstantValues();
-					outDrawCall.m_SelectionConstantSet = selectionConstantSet;
-				}
-			}
+				outDrawCall.m_SelectionConstantSet = CreateSelectionConstantSet(m_ApiManager, bufferIsSelected);
 #endif	// (PK_HAS_PARTICLES_SELECTION != 0)
 
 			// A single vertex buffer is used for the instanced draw: the texcoords buffer, contains the direction in which vertices should be expanded
@@ -1896,6 +1921,7 @@ bool	CRHIRendererBatch_Ribbon_GPU::EmitDrawCall(SRenderContext &ctx, const SDraw
 		}
 	}
 
+	drawCallsRollback.Commit();
 	return true;
 }
 
@@ -2031,7 +2057,7 @@ bool	CRHIRendererBatch_Ribbon_GPU::_InitStaticBuffers()
 		CRendererCacheInstance_UpdateThread		*renderCacheInstance = static_cast<CRendererCacheInstance_UpdateThread*>(m_DrawPass->m_RendererCaches.First().Get());
 		PK_ASSERT(renderCacheInstance != null);
 		const PCRendererCacheInstance	cacheInstance = renderCacheInstance->RenderThread_GetCacheInstance();
-		if (cacheInstance == null)
+		if (cacheInstance == null || cacheInstance->m_Cache == null)
 			return false;
 
 		const Drawers::SRibbon_DrawRequest			*dr = static_cast<const Drawers::SRibbon_DrawRequest*>(m_DrawPass->m_DrawRequests.First());
@@ -2045,36 +2071,52 @@ bool	CRHIRendererBatch_Ribbon_GPU::_InitStaticBuffers()
 			offsetsConstantSetLayout->m_Constants.Empty())
 			return false;
 
-		m_VertexBBOffsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), *offsetsConstantSetLayout);
-		if (!PK_VERIFY(m_VertexBBOffsetsConstantSet != null))
+		if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 			return false;
-
-		// Fill offsets constant sets.
-		u32 i = 0;
-		{
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_ParentIDs.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Sizes.m_Buffer, i++)))
-				return false;
-			if (m_SimStreamOffsets_Axis0s.Used())
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis0s.m_Buffer, i++)))
-					return false;
-			}
-			for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
-					return false;
-			}
-		}
-		PK_ASSERT(m_VertexBBOffsetsConstantSet->GetConstantValues().Count() == i);
-		m_VertexBBOffsetsConstantSet->UpdateConstantValues();
 	}
 
+	return true;
+}
+
+//----------------------------------------------------------------------------
+
+bool	CRHIRendererBatch_Ribbon_GPU::_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout)
+{
+	if (m_VertexBBOffsetsConstantSet != null && _IsSameConstantSetLayout(offsetsConstantSetLayout, m_VertexBBOffsetsConstantSetLayout))
+		return true;
+
+	RHI::PConstantSet	offsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), offsetsConstantSetLayout);
+	if (!PK_VERIFY(offsetsConstantSet != null))
+		return false;
+
+	// Fill offsets constant sets.
+	u32 i = 0;
+	{
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_ParentIDs.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Sizes.m_Buffer, i++)))
+			return false;
+		if (m_SimStreamOffsets_Axis0s.Used())
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Axis0s.m_Buffer, i++)))
+				return false;
+		}
+		for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
+				return false;
+		}
+	}
+	if (!PK_VERIFY(offsetsConstantSet->GetConstantValues().Count() == i))
+		return false;
+	offsetsConstantSet->UpdateConstantValues();
+
+	m_VertexBBOffsetsConstantSet = offsetsConstantSet;
+	m_VertexBBOffsetsConstantSetLayout = offsetsConstantSetLayout;
 	return true;
 }
 
@@ -2153,20 +2195,11 @@ bool	CRHIRendererBatch_Triangle_GPU::AllocBuffers(SRenderContext &ctx)
 			// 16 bits key
 			const u32	sortKeySizeInBits = 16;
 			// Init sorter if needed and allocate buffers
-			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits, m_ApiManager)) ||
+			if (!PK_VERIFY(m_CameraGPUSorters[i].Init(sortKeySizeInBits)) ||
 				!PK_VERIFY(m_CameraGPUSorters[i].AllocateBuffers(m_DrawPass->m_DrawRequests[i]->RenderedParticleCount(), m_ApiManager)))
 				return false;
 		}
-		// Create compute sort key constant set
-		if (!PK_VERIFY(m_ComputeCameraSortKeysConstantSets.Reserve(drCount)))
-			return false;
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateComputeSortKeysConstantSetLayout(layout, m_SortByCameraDistance, false);
-		while (m_ComputeCameraSortKeysConstantSets.Count() < drCount)
-		{
-			RHI::PConstantSet	cs = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), layout);
-			m_ComputeCameraSortKeysConstantSets.PushBackUnsafe(cs);
-		}
+		PKSample::CreateComputeSortKeysConstantSetLayout(m_ComputeCameraSortKeysLayout, m_SortByCameraDistance, false);
 	}
 
 	// Allocate once, max number of draw requests, indexed by DC from push constant
@@ -2329,6 +2362,7 @@ bool	CRHIRendererBatch_Triangle_GPU::UnmapBuffers(SRenderContext &ctx)
 bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCallDesc &toEmit)
 {
 	SRHIRenderContext	&renderContext = static_cast<SRHIRenderContext&>(ctx);
+	CScopedDrawCallsRollback	drawCallsRollback(renderContext.m_DrawOutputs.m_DrawCalls);
 
 	// !Currently, there is no batching for gpu particles!
 	// So we'll emit one draw call per draw request
@@ -2376,7 +2410,9 @@ bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDr
 
 				// Constant set
 				computeDispatch.m_NeedSceneInfoConstantSet = m_SortByCameraDistance;
-				RHI::PConstantSet	computeConstantSet = m_ComputeCameraSortKeysConstantSets[dri];
+				RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Camera Sort Keys Constant Set"), m_ComputeCameraSortKeysLayout);
+				if (!PK_VERIFY(computeConstantSet != null))
+					continue;
 				computeConstantSet->SetConstants(drStreamSizeBuffer, 0);
 				computeConstantSet->SetConstants(drStreamBuffer, 1);
 				computeConstantSet->SetConstants(m_SortByCameraDistance ? m_SimStreamOffsets_Positions0.m_Buffer : m_CustomSortKeysOffsets.m_Buffer, 2);
@@ -2409,8 +2445,8 @@ bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDr
 
 			// Compute: Sort computes
 			{
-				m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer);
-				m_CameraGPUSorters[dri].AppendDispatchs(rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
+				if (m_CameraGPUSorters[dri].SetInOutBuffers(m_CameraSortKeys[dri].m_Buffer, m_CameraSortIndirection[dri].m_Buffer))
+					m_CameraGPUSorters[dri].AppendDispatches(m_ApiManager, rCacheInstance, renderContext.m_DrawOutputs.m_ComputeDispatchs);
 			}
 		}
 
@@ -2428,6 +2464,9 @@ bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDr
 					!PK_VERIFY(offsetsConstantSetLayout != null) ||
 					simDataConstantSetLayout->m_Constants.Empty() ||
 					offsetsConstantSetLayout->m_Constants.Empty())
+					return false;
+
+				if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 					return false;
 
 				vertexBBSimDataConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Sim Data Constant Set"), *simDataConstantSetLayout);
@@ -2486,16 +2525,7 @@ bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDr
 			PKSample::SRHIRenderContext	&ctxEditor = *static_cast<PKSample::SRHIRenderContext*>(&ctx);
 			RHI::PGpuBuffer		bufferIsSelected = ctxEditor.Selection().HasGPUParticlesSelected() ? GetIsSelectedBuffer(ctxEditor.Selection(), *dr) : null;
 			if (bufferIsSelected != null)
-			{
-				RHI::SConstantSetLayout	selectionSetLayout(RHI::VertexShaderMask);
-				selectionSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("Selections"));
-				RHI::PConstantSet	selectionConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Selection Constant Set"), selectionSetLayout);
-				if (PK_VERIFY(selectionConstantSet != null) && PK_VERIFY(selectionConstantSet->SetConstants(bufferIsSelected, 0)))
-				{
-					selectionConstantSet->UpdateConstantValues();
-					outDrawCall.m_SelectionConstantSet = selectionConstantSet;
-				}
-			}
+				outDrawCall.m_SelectionConstantSet = CreateSelectionConstantSet(m_ApiManager, bufferIsSelected);
 #endif	// (PK_HAS_PARTICLES_SELECTION != 0)
 
 			outDrawCall.m_IndexOffset = 0;
@@ -2534,6 +2564,7 @@ bool	CRHIRendererBatch_Triangle_GPU::EmitDrawCall(SRenderContext &ctx, const SDr
 		}
 	}
 
+	drawCallsRollback.Commit();
 	return true;
 }
 
@@ -2560,7 +2591,7 @@ bool	CRHIRendererBatch_Triangle_GPU::_InitStaticBuffers()
 		CRendererCacheInstance_UpdateThread		*renderCacheInstance = static_cast<CRendererCacheInstance_UpdateThread*>(m_DrawPass->m_RendererCaches.First().Get());
 		PK_ASSERT(renderCacheInstance != null);
 		const PCRendererCacheInstance	cacheInstance = renderCacheInstance->RenderThread_GetCacheInstance();
-		if (cacheInstance == null)
+		if (cacheInstance == null || cacheInstance->m_Cache == null)
 			return false;
 
 		const u32	shaderOptions = Option_GPUStorage | Option_VertexPassThrough | Option_TriangleVertexBillboarding | (m_NeedGPUSort ? Option_GPUSort : 0);
@@ -2572,32 +2603,48 @@ bool	CRHIRendererBatch_Triangle_GPU::_InitStaticBuffers()
 			offsetsConstantSetLayout->m_Constants.Empty())
 			return false;
 
-		m_VertexBBOffsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), *offsetsConstantSetLayout);
-		if (!PK_VERIFY(m_VertexBBOffsetsConstantSet != null))
+		if (!_UpdateOffsetsConstantSet(*offsetsConstantSetLayout))
 			return false;
-
-		// Fill offsets constant sets.
-		u32 i = 0;
-		{
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions0.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions1.m_Buffer, i++)))
-				return false;
-			if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions2.m_Buffer, i++)))
-				return false;
-
-			for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
-			{
-				if (!PK_VERIFY(m_VertexBBOffsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
-					return false;
-			}
-		}
-		PK_ASSERT(m_VertexBBOffsetsConstantSet->GetConstantValues().Count() == i);
-		m_VertexBBOffsetsConstantSet->UpdateConstantValues();
 	}
 
+	return true;
+}
+
+//----------------------------------------------------------------------------
+
+bool	CRHIRendererBatch_Triangle_GPU::_UpdateOffsetsConstantSet(const RHI::SConstantSetLayout &offsetsConstantSetLayout)
+{
+	if (m_VertexBBOffsetsConstantSet != null && _IsSameConstantSetLayout(offsetsConstantSetLayout, m_VertexBBOffsetsConstantSetLayout))
+		return true;
+
+	RHI::PConstantSet	offsetsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Offsets Constant Set"), offsetsConstantSetLayout);
+	if (!PK_VERIFY(offsetsConstantSet != null))
+		return false;
+
+	// Fill offsets constant sets.
+	u32 i = 0;
+	{
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Enableds.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions0.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions1.m_Buffer, i++)))
+			return false;
+		if (!PK_VERIFY(offsetsConstantSet->SetConstants(m_SimStreamOffsets_Positions2.m_Buffer, i++)))
+			return false;
+
+		for (auto &additionalSimStreamOffset : m_AdditionalFieldsSimStreamOffsets.m_Fields)
+		{
+			if (!PK_VERIFY(offsetsConstantSet->SetConstants(additionalSimStreamOffset.m_Buffer.m_Buffer, i++)))
+				return false;
+		}
+	}
+	if (!PK_VERIFY(offsetsConstantSet->GetConstantValues().Count() == i))
+		return false;
+	offsetsConstantSet->UpdateConstantValues();
+
+	m_VertexBBOffsetsConstantSet = offsetsConstantSet;
+	m_VertexBBOffsetsConstantSetLayout = offsetsConstantSetLayout;
 	return true;
 }
 
@@ -2935,6 +2982,7 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 {
 #if (PK_PARTICLES_UPDATER_USE_GPU != 0)
 	SRHIRenderContext	&renderContext = static_cast<SRHIRenderContext&>(ctx);
+	CScopedDrawCallsRollback	drawCallsRollback(renderContext.m_DrawOutputs.m_DrawCalls);
 
 	// !Currently, there is no batching for gpu particles!
 	// So we'll emit one draw call per draw request
@@ -3043,17 +3091,7 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 #if	(PK_HAS_PARTICLES_SELECTION != 0)
 		PKSample::SRHIRenderContext	&ctxEditor = *static_cast<PKSample::SRHIRenderContext*>(&ctx);
 		RHI::PGpuBuffer		bufferIsSelected = ctxEditor.Selection().HasGPUParticlesSelected() ? GetIsSelectedBuffer(ctxEditor.Selection(), *dr) : null;
-		RHI::PConstantSet	selectionConstantSet;
-		if (bufferIsSelected != null)
-		{
-			RHI::SConstantSetLayout	selectionSetLayout(RHI::VertexShaderMask);
-			selectionSetLayout.AddConstantsLayout(RHI::SRawBufferDesc("IsSelected"));
-			selectionConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("IsSelected Constant Set"), selectionSetLayout);
-			if (PK_VERIFY(selectionConstantSet != null) && PK_VERIFY(selectionConstantSet->SetConstants(bufferIsSelected, 0)))
-			{
-				selectionConstantSet->UpdateConstantValues();
-			}
-		}
+		const RHI::PConstantSet	selectionConstantSet = bufferIsSelected != null ? CreateSelectionConstantSet(m_ApiManager, bufferIsSelected, "IsSelected") : null;
 #endif	// (PK_HAS_PARTICLES_SELECTION != 0)
 
 		// For each mesh, setup draw call description
@@ -3128,7 +3166,6 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 
 #if	(PK_HAS_PARTICLES_SELECTION != 0)
 			outDrawCall.m_SelectionConstantSet = selectionConstantSet;
-			outDrawCall.m_DebugDrawGPUBuffers[SRHIDrawCall::DebugDrawGPUBuffer_IsParticleSelected] = bufferIsSelected;
 
 			// Fill the semantics for the debug draws:
 			outDrawCall.m_DebugDrawGPUBuffers[SRHIDrawCall::DebugDrawGPUBuffer_Position] = bufferView.m_VertexBuffers[Utils::MeshPositions];
@@ -3169,6 +3206,8 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 			RHI::SConstantSetLayout	layout;
 			PKSample::CreateComputeParticleCountPerMeshConstantSetLayout(layout, m_HasMeshIDs, m_HasMeshLODs);
 			RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Compute Mesh PCount Constant Set"), layout);
+			if (!PK_VERIFY(computeConstantSet != null))
+				return false;
 			u32					constantId = 0;
 			computeConstantSet->SetConstants(particleSimInfo, constantId++);
 			computeConstantSet->SetConstants(streamBufferGPU, constantId++);
@@ -3211,6 +3250,8 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 			RHI::SConstantSetLayout	layout;
 			PKSample::CreateComputeMeshIndirectionBufferConstantSetLayout(layout, m_HasMeshIDs, m_HasMeshLODs);
 			RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Compute Indirection Constant Set"), layout);
+			if (!PK_VERIFY(computeConstantSet != null))
+				return false;
 			u32					constantId = 0;
 			computeConstantSet->SetConstants(particleSimInfo, constantId++);
 			computeConstantSet->SetConstants(streamBufferGPU, constantId++);
@@ -3256,6 +3297,8 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 			RHI::SConstantSetLayout	layout;
 			PKSample::CreateComputeMeshMatricesConstantSetLayout(layout);
 			RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Build Matrices Constant Set"), layout);
+			if (!PK_VERIFY(computeConstantSet != null))
+				return false;
 			u32					constantId = 0;
 			computeConstantSet->SetConstants(particleSimInfo, constantId++);
 			computeConstantSet->SetConstants(streamBufferGPU, constantId++);
@@ -3296,6 +3339,8 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 		RHI::SConstantSetLayout	layout;
 		PKSample::CreateInitIndirectionOffsetsBufferConstantSetLayout(layout, hasLODNoAtlas);
 		RHI::PConstantSet	computeConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Compute Indirection Offsets Constant Set"), layout);
+		if (!PK_VERIFY(computeConstantSet != null))
+			return false;
 		u32					constantId = 0;
 		computeConstantSet->SetConstants(m_IndirectDraw.m_Buffer, constantId++);
 		computeConstantSet->SetConstants(m_IndirectionOffsets.m_Buffer, constantId++);
@@ -3331,6 +3376,7 @@ bool	CRHIRendererBatch_Mesh_GPU::EmitDrawCall(SRenderContext &ctx, const SDrawCa
 	for (PKSample::SRHIComputeDispatchs &dispatch : computeMeshMatrices)
 		renderContext.m_DrawOutputs.m_ComputeDispatchs.PushBack(dispatch);
 
+	drawCallsRollback.Commit();
 	return true;
 #else
 	(void)ctx;

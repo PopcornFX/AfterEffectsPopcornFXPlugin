@@ -38,13 +38,18 @@ public:
  											ECoordinateFrame drawFrame,
 											CShaderLoader &loader,
 											const PKSample::SMesh &backdrop,
-											bool castShadows);
+											bool castShadows,
+											const TArray<const PKSample::SMesh*> &additionalCasters,
+											const TArray<const PKSample::SMesh*> &additionalReceivers);
 	void		AddBBox(const CAABB &bbox, const CFloat4x4 &transform, bool castShadows);
 	bool		FinalizeFrameUpdateSceneInfo();
 
 	bool		IsSliceValidForDraw(u32 sliceIdx) const { return m_CascadedShadows[sliceIdx].m_IsValid; }
 	bool		IsAnySliceValidForDraw() const;
-	bool		BeginDrawShadowRenderPass(const RHI::PCommandBuffer &commandBuffer, u32 cascadeIdx, const PKSample::SMesh *backdrop = null);
+	bool		BeginDrawShadowRenderPass(	const RHI::PCommandBuffer &commandBuffer,
+											u32 cascadeIdx,
+											const PKSample::SMesh *backdrop = null,
+											const TArray<const PKSample::SMesh*> &additionalBackdrops = {});
 	bool		EndDrawShadowRenderPass(const RHI::PCommandBuffer &commandBuffer, u32 cascadeIdx);
 
 	void		SetShadowsInfo(float bias, float variancePower, bool enableShadows, bool enableVariance, bool debugShadows, const CUint2 &resolution);
@@ -127,6 +132,9 @@ private:
 	CAABB	_GetFrustumBBox(CFloat4x4 invViewProj, float nearPlane, float farPlane, const CFloat4x4 &postProjTransform = CFloat4x4::IDENTITY);
 	CSphere	_GetFrustumBSphere(CFloat4x4 invViewProj, float farPlane, const CFloat4x4 &postProjTransform = CFloat4x4::IDENTITY);
 	void	_ExtendCasterBBox(CAABB &caster, const CAABB &receiver, const CFloat3 &lightDirection) const;
+	void	_CreateMeshBBox(const PKSample::SMesh *mesh, const bool castShadows);
+	void	_DrawMeshShadow(const RHI::PCommandBuffer &cmdBuff, const PKSample::SMesh *mesh) const;
+
 
 	RHI::PApiManager					m_ApiManager;
 

@@ -28,11 +28,10 @@ enum	EShaderOptions
 	Option_GPUMesh									= 0x1 << 5, // Compute shader "billboarding" (mesh)
 	Option_Axis_C1									= 0x1 << 6, // One billboarding constraint axis
 	Option_Axis_C2									= 0x1 << 7 | Option_Axis_C1, // Two billboarding constraint axis
-	Option_Capsule									= 0x1 << 8, // Capsule billboard: 6 vertices instead of 4
-	Option_BillboardSizeFloat2						= 0x1 << 9, // Size as a float2 instead of float
+	Option_BillboardSizeFloat2						= 0x1 << 9, // Size as a float2 instead of float (geom-billboards only)
 	Option_GPUStorage								= 0x1 << 10, // GPU storage (= GPU simulation)
 	Option_GPUSort									= 0x1 << 11, // Uses a compute shader sort (ex: alpha blended GPU simulated particles)
-	Option_Trimming									= 0x1 << 12, // Geometry is trimmed with the atlas uv
+	Option_Trimming									= 0x1 << 12, // Geometry is trimmed with the atlas uv (vertex-billboards only)
 };
 
 //----------------------------------------------------------------------------

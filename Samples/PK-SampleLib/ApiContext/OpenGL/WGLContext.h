@@ -35,6 +35,7 @@ public:
 #if	(PK_BUILD_WITH_SDL != 0)
 	virtual bool				GetContextFromSDLWindow(SDL_Window *window, CGLContext::GLApi targetApi) override;
 #endif
+	virtual bool				CreateOffscreenContext(CGLContext::GLApi targetApi) override;
 	virtual bool				ChoosePixelFormatSRGB(CGLContext::GLApi targetApi, bool &sRGBCapable) override;
 
 	virtual void				SwapInterval(s32 interval) override;

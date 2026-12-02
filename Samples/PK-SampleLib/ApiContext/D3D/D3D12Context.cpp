@@ -281,6 +281,7 @@ bool	CD3D12Context::InitRenderApiContext(bool debug, PAbstractWindowContext wind
 	}
 	else if (windowApi->GetContextApi() == PKSample::Context_Offscreen)
 	{
+		m_ApiData.m_BufferingMode = RHI::ContextDoubleBuffering;
 		return CreateOffscreenRenderTarget(windowApi->GetDrawableSize());
 	}
 	else
@@ -864,7 +865,8 @@ bool	CD3D12Context::DestroySwapChain(u32 swapChainIdx)
 			if (cmdBuff->IsBackBufferUsed(rt))
 				cmdBuff->D3D12ReleaseCommandList();
 		}
-		rt->ReleaseResources();
+		if (rt != null)	// An offscreen swap chain can fail creating midway
+			rt->ReleaseResources();
 	}
 	m_Context->m_SwapChains.Remove(swapChainIdx);
 	PK_SAFE_DELETE(swapchain);
@@ -966,6 +968,18 @@ bool	CD3D12Context::CreateRenderTargets(u32 swapChainIdx, CUint2 winSize, TMemor
 
 //----------------------------------------------------------------------------
 
+bool	CD3D12Context::AddOffscreenSwapChain(const CUint2 &size)
+{
+	const u32	swapChainIdx = m_ApiData.m_SwapChainCount;
+	if (CreateOffscreenRenderTarget(size))
+		return true;
+	if (m_ApiData.m_SwapChainCount > swapChainIdx)
+		DestroySwapChain(swapChainIdx);
+	return false;
+}
+
+//----------------------------------------------------------------------------
+
 bool	CD3D12Context::CreateOffscreenRenderTarget(const CUint2 &winSize)
 {
 	D3D12_HEAP_PROPERTIES	heapProps = { D3D12_HEAP_TYPE_DEFAULT };
@@ -991,11 +1005,10 @@ bool	CD3D12Context::CreateOffscreenRenderTarget(const CUint2 &winSize)
 
 	m_ApiData.m_SwapChainCount++;
 	m_ApiData.m_SwapChains = TMemoryView<RHI::ID3D12SwapChain*>(m_Context->m_SwapChains.ViewForWriting());
-	m_ApiData.m_BufferingMode = RHI::ContextDoubleBuffering;
 
 	for (u32 i = 0; i < kFrameCount; ++i)
 	{
-		RHI::CD3D12RenderTarget * rhiRT = swapchain->m_RenderTargets[i] != null ? swapchain->m_RenderTargets[i].Get() : PK_NEW(RHI::CD3D12RenderTarget(RHI::SRHIResourceInfos("D3D12Context Offscreen Swap Chain")));
+		const RHI::PD3D12RenderTarget	rhiRT = swapchain->m_RenderTargets[i] != null ? swapchain->m_RenderTargets[i] : PK_NEW(RHI::CD3D12RenderTarget(RHI::SRHIResourceInfos("D3D12Context Offscreen Swap Chain")));
 		if (rhiRT == null)
 			return false;
 

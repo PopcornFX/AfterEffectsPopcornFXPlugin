@@ -744,11 +744,6 @@ RHI::PShaderModule	SShaderModuleKey::RenderThread_CreateResource(const SCreateAr
 						fileView = controller->OpenStream(apiShaderSourcePath, IFileSystem::Access_Read, true);
 					if (fileView != null)
 						CLog::Log(PK_INFO, "Successfully loaded source file \"%s\"", apiShaderSourcePath.Data());
-					else
-					{
-						CLog::Log(PK_ERROR, "Could not load source shader file \"%s\"", apiShaderSourcePath.Data());
-						return null;
-					}
 				}
 			}
 			if (fileView != null)
@@ -757,7 +752,10 @@ RHI::PShaderModule	SShaderModuleKey::RenderThread_CreateResource(const SCreateAr
 
 		if (fileView == null)
 		{
-			CLog::Log(PK_ERROR, "Could not load shader file \"%s\"", apiShaderPath.Data());
+			if (graphicalApi == RHI::GApi_Metal)
+				CLog::Log(PK_ERROR, "Could not load shader file \"%s\" nor its source \"%s\"", apiShaderPath.Data(), (m_Path + GetShaderExtensionStringFromApi(graphicalApi, true)).Data());
+			else
+				CLog::Log(PK_ERROR, "Could not load shader file \"%s\"", apiShaderPath.Data());
 			return null;
 		}
 
@@ -1555,7 +1553,6 @@ PK_NOINLINE bool	SRendererCacheKey::UpdateThread_Prepare(const SPrepareArg &args
 			const u32	optCount = options.Count();
 			PK_VERIFY(options.PushBack(Option_VertexBillboarding).Valid());
 			PK_VERIFY(options.PushBack(Option_VertexBillboarding | Option_Axis_C1).Valid());
-			PK_VERIFY(options.PushBack(Option_VertexBillboarding | Option_Axis_C1 | Option_Capsule).Valid());
 			PK_VERIFY(options.PushBack(Option_VertexBillboarding | Option_Axis_C2).Valid());
 #if (PK_PARTICLES_UPDATER_USE_GPU != 0)
 			MULT_OPTION(Option_GPUStorage, optCount);

@@ -1314,22 +1314,118 @@ struct	SAAECamera
 
 //----------------------------------------------------------------------------
 
+// UTF-8 -> UTF-16: never writes more code units than the input has bytes, plus the terminator
 inline void	CopyCharToUTF16(const char *input,
 							A_UTF16Char *destination)
 {
-	std::string		basicStr(input);
-	std::u16string	ws;
+	const unsigned char	*src = reinterpret_cast<const unsigned char*>(input);
+	while (*src != 0)
+	{
+		unsigned int	cp = *src++;
+		unsigned int	trailCount = 0;
+		if (cp >= 0xF0)
+		{
+			cp &= 0x07;
+			trailCount = 3;
+		}
+		else if (cp >= 0xE0)
+		{
+			cp &= 0x0F;
+			trailCount = 2;
+		}
+		else if (cp >= 0xC0)
+		{
+			cp &= 0x1F;
+			trailCount = 1;
+		}
+		for (; trailCount > 0 && (*src & 0xC0) == 0x80; --trailCount)
+			cp = (cp << 6) | (*src++ & 0x3F);
 
-	ws.append(basicStr.begin(), basicStr.end());
-	memcpy(destination, ws.data(), (ws.length() + 1) * sizeof(char16_t));
+		if (cp >= 0x10000)
+		{
+			cp -= 0x10000;
+			*destination++ = A_UTF16Char(0xD800 + (cp >> 10));
+			*destination++ = A_UTF16Char(0xDC00 + (cp & 0x3FF));
+		}
+		else
+			*destination++ = A_UTF16Char(cp);
+	}
+	*destination = 0;
 }
 
 //----------------------------------------------------------------------------
 
-inline void	WCharToString(aechar_t *input, std::string *destination)
+// Older plugin versions stored each UTF-8 byte as one UTF-16 code unit
+inline bool	IsLegacyWidenedUTF8(const aechar_t *input)
 {
-	std::u16string ws(input);
-	destination->append(ws.begin(), ws.end());
+	unsigned int	trailCount = 0;
+	for (const aechar_t *src = input; *src != 0; ++src)
+	{
+		const unsigned int	c = *src;
+		if (c >= 0x100)
+			return false;
+		if (trailCount > 0)
+		{
+			if ((c & 0xC0) != 0x80)
+				return false;
+			--trailCount;
+		}
+		else if (c < 0x80)
+			continue;
+		else if (c >= 0xF5)
+			return false;
+		else if (c >= 0xF0)
+			trailCount = 3;
+		else if (c >= 0xE0)
+			trailCount = 2;
+		else if (c >= 0xC2)
+			trailCount = 1;
+		else
+			return false;
+	}
+	return trailCount == 0;
+}
+
+//----------------------------------------------------------------------------
+
+inline void	WCharToString(const aechar_t *input, std::string *destination)
+{
+	if (IsLegacyWidenedUTF8(input))
+	{
+		for (const aechar_t *src = input; *src != 0; ++src)
+			destination->push_back(char(*src));
+		return;
+	}
+	for (const aechar_t *src = input; *src != 0; ++src)
+	{
+		unsigned int	cp = *src;
+		if (cp >= 0xD800 && cp < 0xDC00 && src[1] >= 0xDC00 && src[1] < 0xE000)
+		{
+			++src;
+			cp = 0x10000 + ((cp - 0xD800) << 10) + (static_cast<unsigned int>(*src) - 0xDC00);
+		}
+
+		if (cp < 0x80)
+			destination->push_back(char(cp));
+		else if (cp < 0x800)
+		{
+			destination->push_back(char(0xC0 | (cp >> 6)));
+			destination->push_back(char(0x80 | (cp & 0x3F)));
+		}
+		else if (cp < 0x10000)
+		{
+			destination->push_back(char(0xE0 | (cp >> 12)));
+			destination->push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+			destination->push_back(char(0x80 | (cp & 0x3F)));
+		}
+		else
+		{
+			destination->push_back(char(0xF0 | (cp >> 18)));
+			destination->push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+			destination->push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+			destination->push_back(char(0x80 | (cp & 0x3F)));
+		}
+	}
 }
 
 //----------------------------------------------------------------------------

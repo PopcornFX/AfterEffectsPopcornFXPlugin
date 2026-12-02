@@ -74,6 +74,7 @@ public:
 																RHI::SWaitAllSwapChains *syncInfo,
 																bool isOffScreen,
 																const RHI::PRenderTarget renderTarget = null);
+	static void 									WaitQueueIdle(id<MTLCommandQueue> queue);
 	static bool 									MetalCreateView(NSView *currentView, PKMetalView *&pkView, bool highDPI);
 	static void 									MetalRemoveView(PKMetalView *&pkView);
 	static bool 									MetalSetupLayer(id<MTLDevice> device,

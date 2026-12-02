@@ -33,7 +33,7 @@ bool	CAELog::LogErrorWindows(SAAEIOData *AAEData, const CString errorStr)
 	if (AAEData == null || AAEData->m_OutData == null)
 		return false;
 	AAEData->m_OutData->out_flags |= PF_OutFlag_DISPLAY_ERROR_MESSAGE;
-	sprintf(AAEData->m_OutData->return_msg, "%s", errorStr.Data());
+	snprintf(AAEData->m_OutData->return_msg, sizeof(AAEData->m_OutData->return_msg), "%s", errorStr.Data());
 
 	CPopcornFXWorld		&instance = AEGPPk::CPopcornFXWorld::Instance();
 	SPBasicSuite		*basicSuite = instance.GetAESuites();

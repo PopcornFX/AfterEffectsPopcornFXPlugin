@@ -138,9 +138,6 @@ PF_Err	CPluginInterface::ParamsSetup(	SAAEIOData		&AAEData,
 	PF_InData		*in_data = AAEData.m_InData;
 	PF_ParamDef		def;
 
-	const float		minFloat = -1000000.0f;//std::numeric_limits<float>::min() crashes AfterFX, smashing his stack to pieces.
-	const float		maxFloat = 1000000.0f;//same as above.
-
 	m_ParametersIndexes = new int[__Effect_Parameters_Count];
 	for (unsigned int i = 0; i < __Effect_Parameters_Count; ++i)
 		m_ParametersIndexes[i] = -1;
@@ -195,7 +192,7 @@ PF_Err	CPluginInterface::ParamsSetup(	SAAEIOData		&AAEData,
 		PF_ADD_PARAM(in_data, -1, &def);
 		m_ParametersIndexes[Effect_Parameters_Position_2D] = ++m_CurrentIndex;
 
-		AddFloatParameter(in_data, GetParamsStringPtr(StrID_Parameters_Position_2D_Distance), Effect_Parameters_Position_2D_Distance, 1.0f, -10.f, 500.0f, NULL);
+		AddFloatParameter(in_data, GetParamsStringPtr(StrID_Parameters_Position_2D_Distance), Effect_Parameters_Position_2D_Distance, 1.0f, -10.f, 500.0f);
 
 		AddAngleParameter(in_data, GetParamsStringPtr(StrID_Parameters_Rotation_X), Effect_Parameters_Rotation_X, 0.0f);
 		AddAngleParameter(in_data, GetParamsStringPtr(StrID_Parameters_Rotation_Y), Effect_Parameters_Rotation_Y, 0.0f);
@@ -1245,23 +1242,22 @@ bool	CPluginInterface::_RegisterEffectInstancePlugin(SAAEIOData &AAEData, PF_Par
 
 		if (sequenceData != nullptr)
 		{
-			PF_Err					result = PF_Err_NONE;
 			AEGP_SuiteHandler		suites(AAEData.m_InData->pica_basicP);
-			AEGP_LayerH				layerH;
+			AEGP_LayerH				layerH = nullptr;
 			A_long					dstID = 0;
 
-			result |= suites.PFInterfaceSuite1()->AEGP_GetEffectLayer(AAEData.m_InData->effect_ref, &layerH);
-			result |= suites.LayerSuite8()->AEGP_GetLayerID(layerH, &dstID);
+			if (suites.PFInterfaceSuite1()->AEGP_GetEffectLayer(AAEData.m_InData->effect_ref, &layerH) == PF_Err_NONE)
+				suites.LayerSuite8()->AEGP_GetLayerID(layerH, &dstID);
 
 			effectData->m_Desc->m_UUID = std::to_string(dstID);
 			effectData->m_Desc->m_LayerID = dstID;
-			if (sequenceData->m_EffectName)
+			if (sequenceData->m_EffectName[0] != '\0')
 				effectData->m_Desc->m_Name = sequenceData->m_EffectName;
-			if (sequenceData->m_EffectPathSource)
+			if (sequenceData->m_EffectPathSource[0] != '\0')
 				effectData->m_Desc->m_PathSource = sequenceData->m_EffectPathSource;
-			if (sequenceData->m_EffectBackdropMeshPath)
+			if (sequenceData->m_EffectBackdropMeshPath[0] != '\0')
 				effectData->m_Desc->m_BackdropMesh.m_Path = sequenceData->m_EffectBackdropMeshPath;
-			if (sequenceData->m_EffectEnvironmentMapPath)
+			if (sequenceData->m_EffectEnvironmentMapPath[0] != '\0')
 				effectData->m_Desc->m_BackdropEnvironmentMap.m_Path = sequenceData->m_EffectEnvironmentMapPath;
 			AEFX_SuiteScoper<PopcornFXSuite1> PopcornFXSuite = AEFX_SuiteScoper<PopcornFXSuite1>(	AAEData.m_InData, kPopcornFXSuite1, kPopcornFXSuiteVersion1, AAEData.m_OutData, "PopcornFX suite was not found.");
 			PopcornFXSuite->HandleNewEmitterEvent(AAEData, effectData->m_Desc);

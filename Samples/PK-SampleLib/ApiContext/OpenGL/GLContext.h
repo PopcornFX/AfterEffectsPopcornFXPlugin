@@ -90,6 +90,7 @@ public:
 #if	(PK_BUILD_WITH_SDL != 0)
 	virtual bool				GetContextFromSDLWindow(SDL_Window *window, CGLContext::GLApi targetApi) = 0;
 #endif
+	virtual bool				CreateOffscreenContext(CGLContext::GLApi targetApi) { (void)targetApi; return false; }
 	virtual bool				ChoosePixelFormatSRGB(CGLContext::GLApi targetApi, bool &sRGBCapable) = 0;
 
 	virtual void				SwapInterval(s32 interval) = 0;

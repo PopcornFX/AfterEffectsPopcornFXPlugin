@@ -201,7 +201,7 @@ SEditorExecutable	CWinSystemHelper::GetMatchingEditor(const SEngineVersion &vers
 		return execList[bestVer];
 
 	SEditorExecutable	ret;
-#if _DEBUG
+#if defined(_DEBUG)
 	ret.m_BinaryPath = "%PK_SDK_ROOT%\\Tools\\Poped\\build_vs2019\\PK-Editor_d.exe";
 #else
 	ret.m_BinaryPath = "%PK_SDK_ROOT%\\Tools\\Poped\\build_vs2019\\PK-Editor_r.exe";

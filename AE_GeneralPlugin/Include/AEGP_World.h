@@ -292,9 +292,6 @@ private:
 
 	CVaultHandler					m_VaultHandler;
 
-	//Developpement
-	float							m_CameraZoom = 2000.0;
-
 	PFilePack						m_ProjectPack = null;
 	PBaseObjectFile					m_ProjectConfFile = null;
 	PAEPProjectProperties			m_ProjectProperty = null;

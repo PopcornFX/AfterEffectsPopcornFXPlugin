@@ -581,6 +581,7 @@ PRefCountedMemoryBuffer CAAED3D12Context::CreateBufferFromReadBackTexture(RHI::P
 
 bool	CAAED3D12Context::FillRenderBuffer(PRefCountedMemoryBuffer dstBuffer, RHI::PFrameBuffer srcBuffer, RHI::EPixelFormat format, u32 width, u32 height, u32 rowLength)
 {
+	(void)srcBuffer;
 	(void)rowLength;
 
 	PK_SCOPEDPROFILE();

@@ -646,7 +646,7 @@ bool	CAAERenderContext::CreateInternalWindowIFN(const CString& className)
 	[view setHidden:NO];
 	[view setNeedsDisplay:YES];
 
-	NSWindow	*myWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(100,100,256,256) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
+	NSWindow	*myWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(100,100,256,256) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
 	[myWindow setContentView:view];
 	//[myWindow makeKeyAndOrderFront:self];
 

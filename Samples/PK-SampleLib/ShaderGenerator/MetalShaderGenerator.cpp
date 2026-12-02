@@ -114,7 +114,7 @@ CString CMetalShaderGenerator::GenDefines(const RHI::SShaderDescription &descrip
 			"# define	SAMPLEMS(_sampler, _uv, _sampleID)					MTL_TEXTURE_NAME(_sampler).read(_uv, _sampleID)\n"
 			"#define	SAMPLELOD(_sampler, _uv, _lod)						MTL_TEXTURE_NAME(_sampler).sample(MTL_SAMPLER_NAME(_sampler), float2((_uv).x, 1.0f - (_uv).y), level(_lod))\n"
 			"#define	SAMPLELOD_CUBE(_sampler, _uv, _lod)					MTL_TEXTURE_NAME(_sampler).sample(MTL_SAMPLER_NAME(_sampler), _uv, level(_lod))\n"
-			"#define	SAMPLEGRAD(_sampler, _uv, _ddx, _ddy)				MTL_TEXTURE_NAME(_sampler).sample(MTL_SAMPLER_NAME(_sampler), _uv, gradient2d(_ddx, _ddy), 0.0f)\n"
+			"#define	SAMPLEGRAD(_sampler, _uv, _ddx, _ddy)				MTL_TEXTURE_NAME(_sampler).sample(MTL_SAMPLER_NAME(_sampler), float2((_uv).x, 1.0f - (_uv).y), gradient2d(float2((_ddx).x, -(_ddx).y), float2((_ddy).x, -(_ddy).y)), 0.0f)\n"
 			"\n"
 			"#define	RAW_BUFFER_INDEX(_index)							(_index)\n"
 			"\n"

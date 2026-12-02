@@ -56,6 +56,7 @@ public:
 	bool						EndFrame(u32 swapchainIdx);
 
 	bool						DestroySwapChain(u32 swapChainIdx);
+	bool						AddOffscreenSwapChain(const CUint2 &size);
 	bool						RecreateSwapChain(u32 swapChainIdx, const CUint2 &ctxSize);
 
 private:

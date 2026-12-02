@@ -527,16 +527,22 @@ bool	CEnvironmentMap::Init(const RHI::PApiManager &apiManager, CShaderLoader *sh
 			return false;
 		CreateComputeMipMapConstantSetLayout(m_ComputeMipMapConstantSetLayout);
 
-		// For IBL filtering compute shader
-		m_FilterCubemapState = apiManager->CreateComputeState(RHI::SRHIResourceInfos("Filter Compute State"));
-		if (!PK_VERIFY(m_FilterCubemapState != null))
-			return false;
-		FillFilterCubemapShaderBindings(m_FilterCubemapState->m_ComputeState.m_ShaderBindings);
-		if (!PK_VERIFY(shaderLoader->LoadShader(m_FilterCubemapState->m_ComputeState, FILTER_CUBEMAP_SHADER_PATH, apiManager)))
-			return false;
-		if (!PK_VERIFY(apiManager->BakeComputeState(m_FilterCubemapState)))
-			return false;
-		CreateFilterCubemapConstantSetLayout(m_FilterCubemapConstantSetLayout);
+		// For IBL filtering compute shader. It loads from a Float16 RGBA UAV, devices without that support reject it
+		m_FilterCubemapState = null;
+		if (apiManager->GetApiContext()->m_GPUCaps.m_SupportsTypedUAVLoadAdditionalFormats)
+		{
+			m_FilterCubemapState = apiManager->CreateComputeState(RHI::SRHIResourceInfos("Filter Compute State"));
+			if (!PK_VERIFY(m_FilterCubemapState != null))
+				return false;
+			FillFilterCubemapShaderBindings(m_FilterCubemapState->m_ComputeState.m_ShaderBindings);
+			if (!PK_VERIFY(shaderLoader->LoadShader(m_FilterCubemapState->m_ComputeState, FILTER_CUBEMAP_SHADER_PATH, apiManager)))
+				return false;
+			if (!PK_VERIFY(apiManager->BakeComputeState(m_FilterCubemapState)))
+				return false;
+			CreateFilterCubemapConstantSetLayout(m_FilterCubemapConstantSetLayout);
+		}
+		else
+			CLog::Log(PK_WARN, "Environment maps: this GPU cannot load from Float16 RGBA UAVs (TypedUAVLoadAdditionalFormats), only cached environment maps can be used");
 
 		// For background blurring face pre-rendering compute shader
 		m_RenderCubemapFaceState = apiManager->CreateComputeState(RHI::SRHIResourceInfos("Render Cubemap Compute State"));
@@ -583,6 +589,13 @@ bool	CEnvironmentMap::Load(const CString &resourcePath, CResourceManager *resour
 		m_IsUsable = true;
 
 		return true;
+	}
+
+	if (m_FilterCubemapState == null)
+	{
+		CLog::Log(PK_WARN, "Environment map '%s' ignored: it is not cached and this GPU cannot generate it (TypedUAVLoadAdditionalFormats)", resourcePath.Data());
+		m_InputPath = null;	// Else the next Load() of this path early-outs with true
+		return false;
 	}
 
 	// Create input texture ressources
@@ -734,6 +747,12 @@ bool	CEnvironmentMap::UpdateCubemap(const RHI::PCommandBuffer &cmdBuff, CResourc
 
 bool	CEnvironmentMap::GenerateCubemap(const RHI::PCommandBuffer &cmdBuff)
 {
+	if (m_FilterCubemapState == null || !m_LoadIsValid)
+	{
+		m_MustRegisterCompute = false;
+		return true;
+	}
+
 	bool	success = true;
 
 	// Start registering commands

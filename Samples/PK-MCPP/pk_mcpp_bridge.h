@@ -297,6 +297,7 @@ char			*pk_fgets(char *string, int maxLength, SIOHandle *stream);
 int				pk_fflush(SIOHandle * stream);
 int				pk_ferror(SIOHandle * stream);
 char			*pk_getcwd(char *buf, size_t size);
+CString			pk_absolute_cwd(const CString &dir);
 int				pk_getc(SIOHandle *stream);
 int				pk_ungetc(int c, SIOHandle *stream);
 int				pk_vfprintf(SIOHandle *stream, const char * format, va_list arg);

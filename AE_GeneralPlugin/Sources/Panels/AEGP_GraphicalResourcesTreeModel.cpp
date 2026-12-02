@@ -580,7 +580,7 @@ void	CGraphicalResourcesTreeModel::_UpdateModel()
 					property->SetRendererID(renderers[iRenderer]->m_RendererUID);
 				}
 				property->SetUpdated(true);
-				*propertyCount++;
+				++(*propertyCount);
 			}
 		}
 	}

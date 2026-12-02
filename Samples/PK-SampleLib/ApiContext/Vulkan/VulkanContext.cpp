@@ -1040,6 +1040,7 @@ CVulkanContext::ESwapChainOpResult	CVulkanContext::CreateOffscreenSwapChain(RHI:
 	const VkExtent3D											extent{ windowSize.x(), windowSize.y(), 1 };
 	const u32													queue = u32(basicCtx.m_GraphicalQueueFamily);
 
+	basicCtx.m_SwapChains[swapChainIdx].m_IsOffscreen = true;
 	basicCtx.m_SwapChains[swapChainIdx].m_SwapChainFormat = offscreenFormat;
 	basicCtx.m_SwapChains[swapChainIdx].m_SwapChainExtent = VkExtent2D{ extent.width, extent.height };
 

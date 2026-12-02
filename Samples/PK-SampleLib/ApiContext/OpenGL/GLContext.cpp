@@ -77,6 +77,7 @@ bool	CGLContext::InitRenderApiContext(bool debug, PAbstractWindowContext windowA
 	(void)debug;
 	if (m_Interface == null)
 		return false;
+	const bool	offscreen = windowApi->GetContextApi() == PKSample::Context_Offscreen;
 	if (windowApi->GetContextApi() == PKSample::Context_Sdl)
 	{
 #if (PK_BUILD_WITH_SDL != 0)
@@ -85,16 +86,19 @@ bool	CGLContext::InitRenderApiContext(bool debug, PAbstractWindowContext windowA
 #endif
 			return false;
 	}
-	else if (windowApi->GetContextApi() == PKSample::Context_Offscreen)
+	else if (offscreen)
 	{
-		CLog::Log(PK_ERROR, "We do not support offscreen context for OpenGL. Please try with other graphics API.");
-		return false;
+		if (!m_Interface->CreateOffscreenContext(m_TargetApi))
+		{
+			CLog::Log(PK_ERROR, "Could not create an offscreen OpenGL context. Please try with other graphics API.");
+			return false;
+		}
 	}
 	else
 	{
 		return false;
 	}
-#if (PK_BUILD_WITH_SDL != 0)
+#if (PK_BUILD_WITH_SDL != 0) || (PK_BUILD_WITH_OPENGL_WGL != 0)
 	m_ApiData.m_Api = m_TargetApi == GL_OpenGLES ? RHI::GApi_OES : RHI::GApi_OpenGL;
 	glewExperimental = GL_TRUE;
 	if (!PK_VERIFY_MESSAGE(glewInit() == GLEW_OK, "Glew initialization failed"))
@@ -112,7 +116,8 @@ bool	CGLContext::InitRenderApiContext(bool debug, PAbstractWindowContext windowA
 	m_PixelRatio = windowApi->GetPixelRatio();
 
 	m_ApiData.m_SwapChainsRenderTarget.PushBack(null);
-	if (!m_Interface->ChoosePixelFormatSRGB(m_TargetApi, m_SRGBCapable) ||
+	// Offscreen: the pixel format is already set (once per window) and never presented, m_SRGBCapable keeps the sRGB render path
+	if ((!offscreen && !m_Interface->ChoosePixelFormatSRGB(m_TargetApi, m_SRGBCapable)) ||
 		!CreateSwapChain(m_WindowSize, m_SRGBCapable, m_RenderTexture, m_ApiData.m_SwapChainsRenderTarget[0], m_FrameBuffer) ||
 		!CreateFlipShader(m_Program, m_SamplerLocation))
 		return false;
@@ -121,7 +126,7 @@ bool	CGLContext::InitRenderApiContext(bool debug, PAbstractWindowContext windowA
 	// HINTS, check no needed
 	m_Interface->SwapInterval(0);
 	return true;
-#endif // (PK_BUILD_WITH_SDL != 0)
+#endif // (PK_BUILD_WITH_SDL != 0) || (PK_BUILD_WITH_OPENGL_WGL != 0)
 }
 
 //----------------------------------------------------------------------------

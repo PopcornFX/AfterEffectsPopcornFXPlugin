@@ -1208,6 +1208,8 @@ bool	CRHIParticleSceneRenderHelper::SetBackdropInfo(const SBackdropsData &backdr
 												m_DefaultSampler);
 		}
 
+		_SyncAdditionalMeshBackdrops(backdropData, success);
+
 		// And we update the lights
 		PK_VERIFY(_UpdateBackdropLights(backdropData));
 	}
@@ -1313,9 +1315,13 @@ bool	CRHIParticleSceneRenderHelper::RenderScene(	ERenderTargetDebug		renderTarge
 		const SLightRenderPass::SPerLightData	&curLight = m_Lights.m_DirectionalLights.First();
 		const CFloat3							lightDir = curLight.m_LightParam0.xyz();
 		bool									hasShadows = false;
+		TArray<const SMesh*>					additionalCasters;
+		TArray<const SMesh*>					additionalReceivers;
+		for (SAdditionalMeshBackdrop &add : m_AdditionalMeshBackdrops)
+			(add.m_CastShadows ? additionalCasters : additionalReceivers).PushBack(&add.m_Mesh);
 
 		m_Lights.m_DirectionalShadows.UpdateSceneInfo(m_SceneInfoData);
-		m_Lights.m_DirectionalShadows.InitFrameUpdateSceneInfo(lightDir, m_CoordinateFrame, *m_ShaderLoader, m_MeshBackdrop, m_BackdropsData.m_CastShadows);
+		m_Lights.m_DirectionalShadows.InitFrameUpdateSceneInfo(lightDir, m_CoordinateFrame, *m_ShaderLoader, m_MeshBackdrop, m_BackdropsData.m_CastShadows, additionalCasters, additionalReceivers);
 		_UpdateShadowsBBox(m_Lights.m_DirectionalShadows, drawOutputs.m_DrawCalls);
 		m_Lights.m_DirectionalShadows.FinalizeFrameUpdateSceneInfo();
 		m_Lights.UpdateShadowsInfo(m_ApiManager);
@@ -1323,7 +1329,7 @@ bool	CRHIParticleSceneRenderHelper::RenderScene(	ERenderTargetDebug		renderTarge
 		{
 			if (m_Lights.m_DirectionalShadows.IsSliceValidForDraw(j))
 			{
-				m_Lights.m_DirectionalShadows.BeginDrawShadowRenderPass(preOpaqueCmdBuff, j, m_BackdropsData.m_CastShadows ? &m_MeshBackdrop : null);
+				m_Lights.m_DirectionalShadows.BeginDrawShadowRenderPass(preOpaqueCmdBuff, j, m_BackdropsData.m_CastShadows ? &m_MeshBackdrop : null, additionalCasters);
 				_RenderParticles(false, ParticlePass_OpaqueShadow, drawOutputs.m_DrawCalls, preOpaqueCmdBuff, m_Lights.m_DirectionalShadows.GetSceneInfoConstSet(j));
 				m_Lights.m_DirectionalShadows.EndDrawShadowRenderPass(preOpaqueCmdBuff, j);
 				hasShadows = true;
@@ -1352,7 +1358,7 @@ bool	CRHIParticleSceneRenderHelper::RenderScene(	ERenderTargetDebug		renderTarge
 		{
 			PK_NAMEDSCOPEDPROFILE("Sub-pass 0: GBuffer");
 			PK_NAMEDSCOPEDPROFILE_GPU(preOpaqueCmdBuff->ProfileEventContext(), "Sub-pass 0: GBuffer");
-			if (m_BackdropsData.m_ShowMesh && m_EnableBackdropRender)
+			if ((m_BackdropsData.m_ShowMesh || !m_AdditionalMeshBackdrops.Empty()) && m_EnableBackdropRender)
 				_RenderMeshBackdrop(preOpaqueCmdBuff);
 		}
 
@@ -1866,7 +1872,8 @@ void	CRHIParticleSceneRenderHelper::_RenderParticles(bool											debugMode,
 					continue;
 			}
 
-			if (newRenderState == null)
+			if (newRenderState == null ||
+				(!debugMode && (isVertexShaderBB || GPUMesh) && dc.m_GPUStorageSimDataConstantSet == null))
 			{
 				continue;
 			}
@@ -1881,7 +1888,7 @@ void	CRHIParticleSceneRenderHelper::_RenderParticles(bool											debugMode,
 			}
 
 			// First we add the scene info constant set and then the renderer cache constant sets:
-			TStaticCountedArray<RHI::PConstantSet, 0x10>	constantSets;
+			TStaticCountedArray<RHI::PConstantSet, 0x10 /* currently, at most 13 */>	constantSets;
 			if (!debugMode)
 			{
 				PK_ASSERT(cacheInstance != null);
@@ -1949,7 +1956,7 @@ void	CRHIParticleSceneRenderHelper::_RenderParticles(bool											debugMode,
 					PK_NAMEDSCOPEDPROFILE("Create constant set for draw requests");
 					RHI::PConstantSet	drawRequestsConstantSet = m_ApiManager->CreateConstantSet(RHI::SRHIResourceInfos("Draw Requests Constant Set"), SConstantDrawRequests::GetConstantSetLayout(dc.m_RendererType));
 					if (!PK_VERIFY(drawRequestsConstantSet != null))
-						return;
+						continue;
 
 					drawRequestsConstantSet->SetConstants(dc.m_UBSemanticsPtr[SRHIDrawCall::UBSemantic_GPUBillboard], 0);
 					drawRequestsConstantSet->UpdateConstantValues();
@@ -1967,18 +1974,16 @@ void	CRHIParticleSceneRenderHelper::_RenderParticles(bool											debugMode,
 								constantSets.PushBack(m_DummyAtlas.m_AtlasConstSet);
 						}
 						if (!_BindDebugConstantSets(renderState, dc, constantSets))
-							return;
+							continue;
 					}
 					else
 					{
 						if (gpuStorage)
 						{
-							if (!PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageOffsetsConstantSet).Valid()))
-								return;
+							PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageOffsetsConstantSet).Valid());
 						}
 						// Full constant set (Positions, Sizes, .. All additional inputs)
-						if (!PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageSimDataConstantSet).Valid()))
-							return;
+						PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageSimDataConstantSet).Valid());
 					}
 				}
 			}
@@ -1987,15 +1992,13 @@ void	CRHIParticleSceneRenderHelper::_RenderParticles(bool											debugMode,
 				if (debugMode)
 				{
 					if (!_BindDebugConstantSets(renderState, dc, constantSets))
-						return;
+						continue;
 				}
 				else
 				{
-					if (!PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageOffsetsConstantSet).Valid()))
-						return;
+					PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageOffsetsConstantSet).Valid());
 					// Full constant set (Positions, Sizes, .. All additional inputs)
-					if (!PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageSimDataConstantSet).Valid()))
-						return;
+					PK_VERIFY(constantSets.PushBack(dc.m_GPUStorageSimDataConstantSet).Valid());
 				}
 			}
 
@@ -2214,6 +2217,102 @@ bool	CRHIParticleSceneRenderHelper::_UpdateBackdropLights(const SBackdropsData &
 
 //----------------------------------------------------------------------------
 
+void	CRHIParticleSceneRenderHelper::_SyncAdditionalMeshBackdrops(const SBackdropsData &backdropData, bool &success)
+{
+	const u32	wantedCount = backdropData.m_AdditionalMeshes.Count();
+
+	// Shrink first
+	if (m_AdditionalMeshBackdrops.Count() > wantedCount)
+		success &= m_AdditionalMeshBackdrops.Resize(wantedCount);
+	// Grow
+	while (m_AdditionalMeshBackdrops.Count() < wantedCount)
+	{
+		if (!PK_VERIFY(m_AdditionalMeshBackdrops.PushBack().Valid()))
+		{
+			success = false;
+			return;
+		}
+	}
+
+	for (u32 i = 0; i < wantedCount; ++i)
+	{
+		const SBackdropsData::SBackdropMeshEntry	&src = backdropData.m_AdditionalMeshes[i];
+		SAdditionalMeshBackdrop						&dst = m_AdditionalMeshBackdrops[i];
+
+		dst.m_Transforms = src.m_MeshBackdropTransforms;
+		dst.m_CastShadows = src.m_CastShadows;
+		dst.m_FilteredSubmeshes = src.m_MeshFilteredSubmeshes;
+		dst.m_Mesh.m_Roughness = src.m_MeshRoughness;
+		dst.m_Mesh.m_Metalness = src.m_MeshMetalness;
+
+		const bool	diffuseChanged		= (dst.m_Mesh.m_DiffuseMap.m_Path != src.m_MeshDiffusePath) ||
+											(dst.m_Mesh.m_DiffuseMap.m_Path.Empty() && (dst.m_Mesh.m_DiffuseMap.m_ImageData != src.m_MeshDiffuseData));
+		const bool	normalChanged		= (dst.m_Mesh.m_NormalMap.m_Path != src.m_MeshNormalPath) ||
+											(dst.m_Mesh.m_NormalMap.m_Path.Empty() && (dst.m_Mesh.m_NormalMap.m_ImageData != src.m_MeshNormalData));
+		const bool	roughMetalChanged	= (dst.m_Mesh.m_RoughMetalMap.m_Path != src.m_MeshRoughMetalPath) ||
+											(dst.m_Mesh.m_RoughMetalMap.m_Path.Empty() && (dst.m_Mesh.m_RoughMetalMap.m_ImageData != src.m_MeshRoughMetalData));
+		const bool	meshChanged		 	= (dst.m_Mesh.m_MeshPath != src.m_MeshPath) ||
+											(src.m_MeshPath.Empty() && (dst.m_Mesh.m_MeshResource != src.m_MeshResource.Get()));
+
+		if (meshChanged ||
+			diffuseChanged ||
+			normalChanged ||
+			roughMetalChanged ||
+			dst.m_Mesh.m_MeshLOD != src.m_MeshLOD ||
+			dst.m_LastVertexColorsSet != src.m_MeshVertexColorsSet ||
+			dst.m_LastVertexColorsMode != src.m_MeshVertexColorsMode ||
+			dst.m_Mesh.IsDirty())
+		{
+			Mem::Reinit(dst.m_Mesh);
+
+			if (!src.m_MeshPath.Empty())
+				dst.m_Mesh.m_MeshPath = src.m_MeshPath;
+			else
+			{
+				TResourceRawPtr<CResourceMesh>	rawResource(src.m_MeshResource.Get(), m_CurrentPackResourceManager);
+				dst.m_Mesh.m_MeshPath.Clear();
+				dst.m_Mesh.m_MeshResource = TResourcePtr<CResourceMesh>(rawResource);
+			}
+
+			dst.m_Mesh.m_MeshLOD = src.m_MeshLOD;
+			dst.m_Mesh.m_DiffuseMap.m_Path = src.m_MeshDiffusePath;
+			dst.m_Mesh.m_NormalMap.m_Path = src.m_MeshNormalPath;
+			dst.m_Mesh.m_RoughMetalMap.m_Path = src.m_MeshRoughMetalPath;
+			dst.m_Mesh.m_DiffuseMap.m_ImageData = src.m_MeshDiffuseData;
+			dst.m_Mesh.m_NormalMap.m_ImageData = src.m_MeshNormalData;
+			dst.m_Mesh.m_RoughMetalMap.m_ImageData = src.m_MeshRoughMetalData;
+
+			const RHI::SConstantSetLayout	constLayouts[] =
+			{
+				m_MeshConstSetLayout,
+				m_MeshConstSetLayout,
+				m_MeshConstSetLayout,
+				m_MeshConstSetLayout
+			};
+
+			if (!dst.m_Mesh.m_MeshPath.Empty() ||
+				dst.m_Mesh.m_MeshResource != null)
+			{
+				success &= dst.m_Mesh.Load(	m_ApiManager,
+											constLayouts,
+											m_CurrentPackResourceManager,
+											src.m_MeshVertexColorsSet,
+											src.m_MeshVertexColorsMode == 2 ? PKSample::SMesh::VCMode_Alpha :
+											src.m_MeshVertexColorsMode == 3 ? PKSample::SMesh::VCMode_UV :
+																			   PKSample::SMesh::VCMode_Color,
+											m_DummyWhite,
+											m_DummyNormal,
+											m_DefaultSampler);
+			}
+
+			dst.m_LastVertexColorsSet = src.m_MeshVertexColorsSet;
+			dst.m_LastVertexColorsMode = src.m_MeshVertexColorsMode;
+		}
+	}
+}
+
+//----------------------------------------------------------------------------
+
 void	CRHIParticleSceneRenderHelper::_RenderBackdropLights(	const RHI::PCommandBuffer &cmdBuff,
 																const SLightRenderPass &lightInfo,
 																const RHI::PRenderState &renderState)
@@ -2245,26 +2344,42 @@ void	CRHIParticleSceneRenderHelper::_RenderBackdropLights(	const RHI::PCommandBu
 void	CRHIParticleSceneRenderHelper::_RenderMeshBackdrop(const RHI::PCommandBuffer &cmdBuff)
 {
 	PK_NAMEDSCOPEDPROFILE_GPU(cmdBuff->ProfileEventContext(), "Mesh backdrop");
-	if (m_MeshBackdrop.m_MeshBatches.Empty())
+
+	if (m_BackdropsData.m_ShowMesh)
+		_DrawMeshBackdropEntry(cmdBuff, m_MeshBackdrop, m_MeshBackdropFilteredSubmeshes, m_BackdropsData.m_MeshVertexColorsMode);
+
+	// Additional meshes: the sender only sends the ones it wants drawn.
+	for (const SAdditionalMeshBackdrop &add : m_AdditionalMeshBackdrops)
+		_DrawMeshBackdropEntry(cmdBuff, add.m_Mesh, add.m_FilteredSubmeshes, add.m_LastVertexColorsMode);
+}
+
+//----------------------------------------------------------------------------
+
+void	CRHIParticleSceneRenderHelper::_DrawMeshBackdropEntry(	const RHI::PCommandBuffer &cmdBuff,
+																const SMesh &mesh,
+																const TMemoryView<const u32> &filteredSubmeshes,
+																u32 vertexColorsMode)
+{
+	if (mesh.m_MeshBatches.Empty())
 		return;
 
-	const bool	useVertexColors = m_MeshBackdrop.m_HasVertexColors && m_BackdropsData.m_MeshVertexColorsMode != 0u;
+	const bool	useVertexColors = mesh.m_HasVertexColors && vertexColorsMode != 0u;
 
 	const RHI::PConstantSet		constSets[] =
 	{
 		m_SceneInfoConstantSet,
-		m_MeshBackdrop.m_ConstantSet
+		mesh.m_ConstantSet
 	};
 
-	const u32	instanceCount = m_MeshBackdrop.m_Transforms.Count();
+	const u32	instanceCount = mesh.m_Transforms.Count();
 
-	for (u32 j = 0, stop = (m_MeshBackdropFilteredSubmeshes.Empty() ? m_MeshBackdrop.m_MeshBatches.Count() : m_MeshBackdropFilteredSubmeshes.Count()); j < stop; ++j)
+	for (u32 j = 0, stop = (filteredSubmeshes.Empty() ? mesh.m_MeshBatches.Count() : filteredSubmeshes.Count()); j < stop; ++j)
 	{
-		const u32							smidx = m_MeshBackdropFilteredSubmeshes.Empty() ? j : m_MeshBackdropFilteredSubmeshes[j];
-		if (smidx >= m_MeshBackdrop.m_MeshBatches.Count()) // This can happen the frame the backdrop LOD changes in the mesh viewer
+		const u32	smidx = filteredSubmeshes.Empty() ? j : filteredSubmeshes[j];
+		if (smidx >= mesh.m_MeshBatches.Count()) // This can happen the frame the backdrop LOD changes in the mesh viewer
 			continue;
 
-		const PKSample::SMesh::SMeshBatch	&curBatch = m_MeshBackdrop.m_MeshBatches[smidx];
+		const PKSample::SMesh::SMeshBatch	&curBatch = mesh.m_MeshBatches[smidx];
 		if (!PK_VERIFY(curBatch.m_BindPoseVertexBuffers != null && curBatch.m_IndexBuffer != null))
 			continue;
 
@@ -2312,7 +2427,7 @@ void	CRHIParticleSceneRenderHelper::_RenderMeshBackdrop(const RHI::PCommandBuffe
 
 			SMeshVertexConstant	meshVertexConstant;
 			// Model matrix
-			const CFloat4x4	meshTransforms = m_MeshBackdrop.m_Transforms[iInstance];
+			const CFloat4x4	meshTransforms = mesh.m_Transforms[iInstance];
 			meshVertexConstant.m_ModelMatrix = meshTransforms;
 			// Normal matrix (same as model but without scale and translate)
 			const CFloat4x4	modelNoTranslate = CFloat4x4(meshTransforms.XAxis(), meshTransforms.YAxis(), meshTransforms.ZAxis(), CFloat4::WAXIS);

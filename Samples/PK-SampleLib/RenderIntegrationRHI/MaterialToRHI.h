@@ -21,6 +21,10 @@
 #include "PK-SampleLib/ShaderGenerator/ParticleShaderGenerator.h"
 #include "PK-SampleLib/RenderIntegrationRHI/RHIGraphicResources.h"
 
+__PK_API_BEGIN
+class	CParticleEffect;
+__PK_API_END
+
 #if (PK_SAMPLE_LIB_HAS_SHADER_GENERATOR != 0) && (PK_COMPILER_BUILD_COMPILER != 0)	// No shader compilation without graph compiler (Needs access to export nodes)
 #	define	PK_MAT2RHI_CAN_COMPILE	1
 #else
@@ -210,6 +214,12 @@ namespace	MaterialToRHI
 	bool			CompileParticleShadersFromMaterial(	const SCompileArg						&args,
 														const SShaderCompilationSettings		&settings,
 														HBO::CContext							*context);
+
+	// Generate shaders from a compiled effect
+	bool			CompileEffectShaders(	const CParticleEffect				&effect,
+											const CString						&shaderSourceFolder,
+											const SShaderCompilationSettings	&settings, // 'settings.m_OutputFolder' must be a virtual path
+											HBO::CContext						*context);
 
 	// Material Compilation
 	class	CMaterialCompilation : public CRefCountedObject

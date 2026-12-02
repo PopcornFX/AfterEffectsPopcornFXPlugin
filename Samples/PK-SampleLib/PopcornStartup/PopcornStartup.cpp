@@ -84,6 +84,11 @@ PK_LOG_MODULE_DEFINE();
 #		define	USE_COMPILER_BACKEND_VULKAN
 #	endif
 #endif
+#if !defined(USE_COMPILER_BACKEND_METAL)
+#	if	(PK_COMPILER_BUILD_COMPILER_METAL != 0)
+#		define	USE_COMPILER_BACKEND_METAL
+#	endif
+#endif
 
 //----------------------------------------------------------------------------
 
@@ -99,6 +104,9 @@ PK_PLUGIN_DECLARE(CCompilerBackendCPU_VM);
 #endif
 #if defined(USE_COMPILER_BACKEND_VULKAN)
 	PK_PLUGIN_DECLARE(CCompilerBackendGPU_Vulkan);
+#endif
+#if defined(USE_COMPILER_BACKEND_METAL)
+	PK_PLUGIN_DECLARE(CCompilerBackendGPU_Metal);
 #endif
 PK_PLUGIN_DECLARE(CImagePKIMCodec);
 PK_PLUGIN_DECLARE(CImageDDSCodec);

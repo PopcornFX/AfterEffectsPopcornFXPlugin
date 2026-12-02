@@ -53,7 +53,7 @@ PF_Err	EffectMain(	PF_Cmd			cmd,
 	AAePk::CPluginInterface		&AEPlugin = AAePk::CPluginInterface::Instance();
 	AAePk::SAAEIOData			AAEData{ cmd, in_data, out_data, extra, AEPlugin.GetParametersIndexes() };
 
-#if _DEBUG
+#if defined(_DEBUG)
 	try
 	{
 #endif
@@ -157,7 +157,7 @@ PF_Err	EffectMain(	PF_Cmd			cmd,
 			break;
 		}
 	
-#if _DEBUG
+#if defined(_DEBUG)
 	}
 	catch (...)
 	{

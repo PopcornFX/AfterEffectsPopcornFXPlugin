@@ -20,7 +20,7 @@ __PK_SAMPLE_API_BEGIN
 
 //----------------------------------------------------------------------------
 
-bool	CGPUSorter::Init(u32 sortKeySizeInBits, const RHI::PApiManager &apiManager)
+bool	CGPUSorter::Init(u32 sortKeySizeInBits)
 {
 	if (m_SortKeySizeInBits == sortKeySizeInBits)
 		return true;
@@ -33,24 +33,6 @@ bool	CGPUSorter::Init(u32 sortKeySizeInBits, const RHI::PApiManager &apiManager)
 		return false;
 	if (!PK_VERIFY_MESSAGE(m_SortKeyStrideInBytes == sizeof(u32) || m_SortKeyStrideInBytes == (2 * sizeof(u32)), "Sort keys must be 32 of 64 bit aligned."))
 		return false;
-
-	{
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateSortUpSweepConstantSetLayout(layout);
-		for (auto &constantSet : m_UpSweepConstantSets)
-			constantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("UpSweep Constant Set"), layout);
-	}
-	{
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateSortPrefixSumConstantSetLayout(layout);
-		m_PrefixSumConstantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("Prefix Sum Constant Set"), layout);
-	}
-	{
-		RHI::SConstantSetLayout	layout;
-		PKSample::CreateSortDownSweepConstantSetLayout(layout);
-		for (auto &constantSet : m_DownSweepConstantSets)
-			constantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("DownSweep Constant Set"), layout);
-	}
 
 	return true;
 }
@@ -106,16 +88,40 @@ bool	CGPUSorter::SetInOutBuffers(const RHI::PGpuBuffer &sortKeys, const RHI::PGp
 
 //----------------------------------------------------------------------------
 
-bool	CGPUSorter::AppendDispatchs(const PCRendererCacheInstance &rCacheInstance, TArray<SRHIComputeDispatchs> &outDispatchs)
+bool	CGPUSorter::AppendDispatches(const RHI::PApiManager &apiManager, const PCRendererCacheInstance &rCacheInstance, TArray<SRHIComputeDispatchs> &outDispatchs)
 {
-	if (!PK_VERIFY(m_SortIndirection0->GetByteSize() >= (m_AlignedElementCount * m_IndirectionIndexStrideInBytes)) &&
-		!PK_VERIFY(m_SortIndirection1->GetByteSize() >= (m_AlignedElementCount * m_IndirectionIndexStrideInBytes)) &&
-		!PK_VERIFY(m_SortKeys0->GetByteSize() >= (m_AlignedElementCount * m_SortKeyStrideInBytes)) &&
+	if (!PK_VERIFY(m_SortIndirection0->GetByteSize() >= (m_AlignedElementCount * m_IndirectionIndexStrideInBytes)) ||
+		!PK_VERIFY(m_SortIndirection1->GetByteSize() >= (m_AlignedElementCount * m_IndirectionIndexStrideInBytes)) ||
+		!PK_VERIFY(m_SortKeys0->GetByteSize() >= (m_AlignedElementCount * m_SortKeyStrideInBytes)) ||
 		!PK_VERIFY(m_SortKeys1->GetByteSize() >= (m_AlignedElementCount * m_SortKeyStrideInBytes)))
 		return false;
 
 	if (m_ConstantSetsDirty)
 	{
+		{
+			RHI::SConstantSetLayout	layout;
+			PKSample::CreateSortUpSweepConstantSetLayout(layout);
+			for (auto &constantSet : m_UpSweepConstantSets)
+				constantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("UpSweep Constant Set"), layout);
+		}
+		{
+			RHI::SConstantSetLayout	layout;
+			PKSample::CreateSortPrefixSumConstantSetLayout(layout);
+			m_PrefixSumConstantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("Prefix Sum Constant Set"), layout);
+		}
+		{
+			RHI::SConstantSetLayout	layout;
+			PKSample::CreateSortDownSweepConstantSetLayout(layout);
+			for (auto &constantSet : m_DownSweepConstantSets)
+				constantSet = apiManager->CreateConstantSet(RHI::SRHIResourceInfos("DownSweep Constant Set"), layout);
+		}
+		if (!PK_VERIFY(m_UpSweepConstantSets[0] != null) ||
+			!PK_VERIFY(m_UpSweepConstantSets[1] != null) ||
+			!PK_VERIFY(m_PrefixSumConstantSet != null) ||
+			!PK_VERIFY(m_DownSweepConstantSets[0] != null) ||
+			!PK_VERIFY(m_DownSweepConstantSets[1] != null))
+			return false;
+
 		// Upsweep (2 sets for shuffle)
 		m_UpSweepConstantSets[0]->SetConstants(m_SortIndirection0, 0);
 		m_UpSweepConstantSets[0]->SetConstants(m_SortKeys0, 1);

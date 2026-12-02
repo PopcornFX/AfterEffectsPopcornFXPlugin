@@ -175,7 +175,19 @@ bool	CMetalContext::InitRenderApiContext(bool debug, PAbstractWindowContext wind
 
 bool	CMetalContext::WaitAllRenderFinished()
 {
+	WaitQueueIdle(m_ApiData.m_Queue);
 	return true;
+}
+
+//----------------------------------------------------------------------------
+
+void	CMetalContext::WaitQueueIdle(id<MTLCommandQueue> queue)
+{
+	if (queue == null)
+		return;
+	id<MTLCommandBuffer>	cmdBuff = [queue commandBuffer];
+	[cmdBuff commit];
+	[cmdBuff waitUntilCompleted];
 }
 
 //----------------------------------------------------------------------------
@@ -294,6 +306,50 @@ void 	CMetalContext::DestroyFinalBlitData(SFinalBlit &finalBlit)
 
 //----------------------------------------------------------------------------
 
+static void	_EncodeFinalBlit(	id<MTLCommandBuffer> cmdBuff,
+								const RHI::SMetalBasicContext::SMetalSwapChain &swapChain,
+								const CMetalContext::SFinalBlit &finalBlit,
+								bool isOffScreen,
+								const RHI::PRenderTarget &renderTarget)
+{
+	if (swapChain.m_Layer == null && renderTarget == null)
+		return;
+
+	id<MTLTexture> 			mtlRt = CastMetal(swapChain.m_RenderTarget)->MetalGetTexture();
+	id<CAMetalDrawable> 	drawable;
+
+	if (swapChain.m_Layer != null)
+	{
+		drawable = [swapChain.m_Layer nextDrawable];
+		finalBlit.m_RenderPassDesc.colorAttachments[0].texture = drawable.texture;
+	}
+	else
+		finalBlit.m_RenderPassDesc.colorAttachments[0].texture = CastMetal(renderTarget)->MetalGetTexture();
+
+	id<MTLRenderCommandEncoder> encoder = [cmdBuff renderCommandEncoderWithDescriptor:finalBlit.m_RenderPassDesc];
+
+	[encoder setRenderPipelineState:finalBlit.m_PipelineState];
+
+	[encoder setFragmentTexture:mtlRt atIndex:0];
+
+	[encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+
+	[encoder endEncoding];
+
+	if (swapChain.m_Layer != null && !isOffScreen)
+	{
+		[cmdBuff presentDrawable:drawable];
+	}
+	else
+	{
+		id<MTLBlitCommandEncoder> blitEncoder = [cmdBuff blitCommandEncoder];
+		[blitEncoder synchronizeTexture:CastMetal(renderTarget)->MetalGetTexture() slice:0 level:0];
+		[blitEncoder endEncoding];
+	}
+}
+
+//----------------------------------------------------------------------------
+
 bool 	CMetalContext::EndFrame(id<MTLCommandQueue> queue,
 								const TMemoryView<RHI::SMetalBasicContext::SMetalSwapChain> &swapChains,
 								const SFinalBlit &finalBlit,
@@ -303,43 +359,10 @@ bool 	CMetalContext::EndFrame(id<MTLCommandQueue> queue,
 {
 	PK_FOREACH(curSwap, swapChains)
 	{
-		id<MTLTexture> 			mtlRt = CastMetal(curSwap->m_RenderTarget)->MetalGetTexture();
-
 		// We create a command buffer for the final blit:
 		id<MTLCommandBuffer>	cmdBuff = [queue commandBuffer];
-		id<CAMetalDrawable> 	drawable;
 
-		if (curSwap->m_Layer != null)
-		{
-			drawable = [curSwap->m_Layer nextDrawable];
-			finalBlit.m_RenderPassDesc.colorAttachments[0].texture = drawable.texture;
-		}
-		else
-		{
-			PK_ASSERT(renderTarget != null);
-			finalBlit.m_RenderPassDesc.colorAttachments[0].texture = CastMetal(renderTarget)->MetalGetTexture();
-		}
-
-		id<MTLRenderCommandEncoder> encoder = [cmdBuff renderCommandEncoderWithDescriptor:finalBlit.m_RenderPassDesc];
-
-		[encoder setRenderPipelineState:finalBlit.m_PipelineState];
-
-		[encoder setFragmentTexture:mtlRt atIndex:0];
-
-		[encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
-
-		[encoder endEncoding];
-
-		if (curSwap->m_Layer != null && !isOffScreen)
-		{
-			[cmdBuff presentDrawable:drawable];
-		}
-		else
-		{
-			id<MTLBlitCommandEncoder> blitEncoder = [cmdBuff blitCommandEncoder];
-			[blitEncoder synchronizeTexture:CastMetal(renderTarget)->MetalGetTexture() slice:0 level:0];
-			[blitEncoder endEncoding];
-		}
+		_EncodeFinalBlit(cmdBuff, *curSwap, finalBlit, isOffScreen, renderTarget);
 
 		// Notify the sync info that the present is finished:
 		[cmdBuff addCompletedHandler:^(id<MTLCommandBuffer> commandBuffer)

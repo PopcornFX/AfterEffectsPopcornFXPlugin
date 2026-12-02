@@ -57,7 +57,7 @@ bool	CPreprocessor::PreprocessString(TArray<CString> &defines,
 
 	globalData.m_cwd = null;
 	if (!execDirectory.Empty())
-		globalData.m_cwd = execDirectory.Data();
+		globalData.m_cwd = pk_absolute_cwd(execDirectory);
 
 	// We create input and output files here:
 	SIOHandle	&inputFile = globalData.m_input_file;

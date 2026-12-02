@@ -251,10 +251,28 @@ struct	SRHIDrawOutputs
 };
 
 //----------------------------------------------------------------------------
+// Drops the drawcalls made in its scope unless Commit() is called.
+// Prevents half-built drawcalls to go through and potentially break the pipeline or even crash.
 
+class	CScopedDrawCallsRollback : public CNonCopyable
+{
+private:
+	TArray<SRHIDrawCall>	&m_DrawCalls;
+	const u32				m_StartCount;
+	bool					m_Committed;
+
+public:
+	CScopedDrawCallsRollback(TArray<SRHIDrawCall> &drawCalls) : m_DrawCalls(drawCalls), m_StartCount(drawCalls.Count()), m_Committed(false) { }
+	~CScopedDrawCallsRollback() { PK_ASSERT(m_DrawCalls.Count() >= m_StartCount); if (!m_Committed) PK_VERIFY(m_DrawCalls.Resize(m_StartCount)); }
+
+	void	Commit() { m_Committed = true; }
+};
+
+//----------------------------------------------------------------------------
 // Custom render context containing the list of RHI draw calls each batch drawer accesses
 // Only used in ***::EmitDrawCall
 // Used also in other places for the editor's selection (see the TODOs in the Billboarding-policy methods)
+
 struct	SRHIRenderContext : PopcornFX::SRenderContext
 {
 	SRHIDrawOutputs		m_DrawOutputs;

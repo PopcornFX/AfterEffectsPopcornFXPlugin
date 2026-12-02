@@ -242,12 +242,12 @@ struct	SShadowOptions
 {
 	bool		m_EnableShadows = true;
 	bool		m_EnableDebugShadows = false;
-	float		m_ShadowBias = 0.005f;
+	float		m_ShadowBias = 0.0003f;
 	bool		m_EnableVarianceShadows = true;
 	float		m_ShadowVarianceExponent = 10.0f;
-	CUint2		m_CascadeShadowResolution = CUint2(1024);
-	CFloat4		m_CascadeShadowSceneRangeRatios = CFloat4(0.15f, 0.2f, 0.25f, 0.4f);
-	CFloat4		m_CascadeShadowMinDistances = CFloat4(5, 10, 20, 40);
+	CUint2		m_CascadeShadowResolution = CUint2(2048);
+	CFloat4		m_CascadeShadowSceneRangeRatios = CFloat4(0.025f, 0.06f, 0.08f, 0.9f);
+	CFloat4		m_CascadeShadowMinDistances = CFloat4(0.5f, 1.0f, 2.0f, 5.0f);
 
 	bool		operator == (const SShadowOptions &oth) const
 	{
@@ -330,7 +330,6 @@ struct	SBackdropsData
 	CFloat4x4							m_GridTransforms = CFloat4x4::IDENTITY;
 
 	bool								m_ShowMesh = false;
-	bool								m_FollowInstances = false;
 	bool								m_CastShadows = false;
 	CString								m_MeshPath;
 	PResourceMesh						m_MeshResource;
@@ -347,6 +346,28 @@ struct	SBackdropsData
 	u32									m_MeshVertexColorsSet = 0;
 	CFloat4x4							m_MeshBackdropTransforms = CFloat4x4::IDENTITY;
 	TSemiDynamicArray<u32, 4>			m_MeshFilteredSubmeshes;
+
+	// Multi-mesh:
+	struct	SBackdropMeshEntry
+	{
+		bool						m_CastShadows = false;
+		CString						m_MeshPath;
+		PResourceMesh				m_MeshResource;
+		CGuid						m_MeshLOD = 0;
+		CString						m_MeshDiffusePath;
+		PCImage						m_MeshDiffuseData;
+		CString						m_MeshNormalPath;
+		PCImage						m_MeshNormalData;
+		CString						m_MeshRoughMetalPath;
+		PCImage						m_MeshRoughMetalData;
+		float						m_MeshRoughness = 1.0f;
+		float						m_MeshMetalness = 0.0f;
+		u32							m_MeshVertexColorsMode = 0;
+		u32							m_MeshVertexColorsSet = 0;
+		TArray<CFloat4x4>			m_MeshBackdropTransforms;
+		TSemiDynamicArray<u32, 4>	m_MeshFilteredSubmeshes;
+	};
+	TArray<SBackdropMeshEntry>			m_AdditionalMeshes;
 
 	TArray<CLight>						m_Lights;
 
@@ -657,6 +678,19 @@ protected:
 	RHI::PGpuBuffer					m_MeshTransformBuffer;
 	TArray<u32>						m_MeshBackdropFilteredSubmeshes;
 
+	// Multi-mesh:
+	struct	SAdditionalMeshBackdrop
+	{
+		SMesh						m_Mesh;
+		RHI::PGpuBuffer				m_TransformBuffer;
+		TArray<u32>					m_FilteredSubmeshes;
+		TArray<CFloat4x4>			m_Transforms;
+		bool						m_CastShadows = false;
+		u32							m_LastVertexColorsMode = 0;
+		u32							m_LastVertexColorsSet = 0;
+	};
+	TArray<SAdditionalMeshBackdrop>	m_AdditionalMeshBackdrops;
+
 	RHI::SConstantSetLayout			m_MeshConstSetLayout;
 	RHI::PRenderState				m_MeshRenderState;
 	RHI::PRenderState				m_MeshRenderStateStrips;
@@ -707,6 +741,15 @@ private:
 
 	// Update the lights constant sets:
 	bool	_UpdateBackdropLights(const SBackdropsData &backdrop);
+
+	// Sync the per-entry SMesh array against backdropData.m_AdditionalMeshes. Mirrors the primary
+	// mesh diff/load pattern. Returns false on failure.
+	void	_SyncAdditionalMeshBackdrops(const SBackdropsData &backdropData, bool &success);
+
+	void	_DrawMeshBackdropEntry(	const RHI::PCommandBuffer &cmdBuff,
+									const SMesh &mesh,
+									const TMemoryView<const u32> &filteredSubmeshes,
+									u32 vertexColorsMode);
 	// Draw the lights (full screen quad):
 	void	_RenderBackdropLights(const RHI::PCommandBuffer &cmdBuff, const SLightRenderPass &lightInfo, const RHI::PRenderState &renderState);
 

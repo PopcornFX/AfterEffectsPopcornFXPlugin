@@ -36,6 +36,8 @@
 #	define	BB_Flag_FlipV			8U	// 4th bit
 #	define	BB_Flag_SoftAnimBlend	16U // 5th bit
 #	define	BB_Flag_FlipU			32U	// 6th bit
+#	define	BB_Flag_Rotate			64U	// 7th bit (not used here: trimming not implemented)
+#	define	BB_Flag_Size2			128U	// 8th bit (not used here: use permutation HAS_SizeFloat2)
 #endif
 
 //	DrawRequest:

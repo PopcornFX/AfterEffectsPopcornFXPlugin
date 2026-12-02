@@ -55,7 +55,7 @@ PF_Err	EffectMain(	PF_Cmd			cmd,
 	assert(in_data != nullptr);
 	assert(out_data != nullptr);
 
-#if _DEBUG
+#if defined(_DEBUG)
 	try
 	{
 #endif
@@ -154,7 +154,7 @@ PF_Err	EffectMain(	PF_Cmd			cmd,
 			break;
 		}
 
-#if _DEBUG
+#if defined(_DEBUG)
 	}
 	catch (...)
 	{

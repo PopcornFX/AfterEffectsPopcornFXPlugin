@@ -36,13 +36,13 @@ public:
 
 	~CGPUSorter() {};
 
-	bool				Init(u32 sortKeySizeInBits, const RHI::PApiManager &apiManager);
+	bool				Init(u32 sortKeySizeInBits);
 
 	bool				AllocateBuffers(u32 elementCount, const RHI::PApiManager &apiManager);
 
 	bool				SetInOutBuffers(const RHI::PGpuBuffer &sortKeys, const RHI::PGpuBuffer &indirection);
 
-	bool				AppendDispatchs(const PCRendererCacheInstance &rCacheInstance, TArray<SRHIComputeDispatchs> &outDispatchs);
+	bool				AppendDispatches(const RHI::PApiManager &apiManager, const PCRendererCacheInstance &rCacheInstance, TArray<SRHIComputeDispatchs> &outDispatchs);
 
 private:
 	u32					m_SortKeySizeInBits;
