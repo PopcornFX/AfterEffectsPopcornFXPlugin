@@ -31,6 +31,20 @@ CFloat3	SCamera::Ray(const CFloat2 &mousePosPixel) const
 }
 
 //----------------------------------------------------------------------------
+
+CRay	SCamera::UnprojectRay(const CFloat2 &clipSpaceCoords) const
+{
+	const CFloat4x4	viewInv = m_View.Inverse();
+	const CFloat4x4	projInv = m_Proj.Inverse();
+	const CFloat4	nearPosH = projInv.TransformVector(CFloat4(clipSpaceCoords, m_ClipSpaceLimits.Min().z(), 1.f));
+	const CFloat3	nearPos = nearPosH.xyz() / nearPosH.w();
+	if (!IsOrthographic())
+		return CRay(viewInv.StrippedTranslations(), viewInv.RotateVector(nearPos).Normalized());
+	const CFloat3	forward = projInv.TransformVector(CFloat4(0.f, 0.f, 1.f, 0.f)).xyz();
+	return CRay(viewInv.TransformVector(nearPos), viewInv.RotateVector(forward).Normalized());
+}
+
+//----------------------------------------------------------------------------
 //
 //
 //
@@ -103,7 +117,7 @@ void	CCameraBase::SetProj(float fovyDegrees, const CFloat2 &winDimPixel, float z
 
 //----------------------------------------------------------------------------
 
-void	CCameraBase::SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, RHI::EGraphicalApi api /* = GApi_Vulkan */, float openGLYFlipSign/* = -1*/)
+void	CCameraBase::SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, RHI::EGraphicalApi api /* = GApi_Vulkan */, float openGLYFlipSign/* = -1*/, float height/* = 2*/)
 {
 	m_Cam.m_ProjFovy = 0.f;
 	m_Cam.m_ProjNear = zNear;
@@ -111,7 +125,7 @@ void	CCameraBase::SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, R
 	m_Cam.m_WinSize = winDimPixel;
 
 	const float	aspect = winDimPixel.x() / winDimPixel.y();
-	const float	fY = 1.f;
+	const float	fY = 2.f / height;
 	const float	fX = fY / aspect;
 
 	const float	kRcpRange = 1.0f / (zNear - zFar);
@@ -164,6 +178,9 @@ void	CCameraBase::SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, R
 
 float	CCameraBase::BoundingZOffset(float radius, bool useLargestFov) const
 {
+	if (IsOrthographic())
+		return radius;
+
 	float	aspect = m_Cam.m_WinSize.y() / m_Cam.m_WinSize.x();
 	if (aspect == 0.0f || !TNumericTraits<float>::IsFinite(aspect))
 		aspect = 1.0f;

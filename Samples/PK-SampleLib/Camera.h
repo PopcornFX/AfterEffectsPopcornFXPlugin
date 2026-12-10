@@ -36,12 +36,14 @@ struct	SCamera
 	CAABB				m_ClipSpaceLimits; // (.x: side, .y: vertical, .z: depth)
 
 	CFloat3				Ray(const CFloat2 &mousePosPixel) const;
+	CRay				UnprojectRay(const CFloat2 &clipSpaceCoords) const;
 	const CFloat3		&Position() const { return m_Position; }
 	const CFloat4x4		&Proj() const { return m_Proj; }
 	const CFloat4x4		&View() const { return m_View; }
 	const CFloat2		WindowSize() const { return m_WinSize; }
 	const CFloat2		ZLimits() const { return CFloat2(m_ProjNear, m_ProjFar); }
 	const CAABB			ClipSpaceLimits() const { return m_ClipSpaceLimits; }
+	bool				IsOrthographic() const { return m_ProjFovy == 0.f; }
 
 	void				Update()
 	{
@@ -81,7 +83,7 @@ public:
 	// TODO: Change this, don't pass vertical FOV, this is a shortcut that causes bad behavior in almost every real-life use case when used in UI.
 	// openGLYFlipSign: set to '1' to revert the hardcoded OpenGL projection matrix Y axis flip. PopcornFX Editor relies on a flipped proj matrix in OpenGL.
 	void				SetProj(float fovyDegrees, const CFloat2 &winDimPixel, float zNear, float zFar, RHI::EGraphicalApi api = RHI::GApi_Vulkan, float openGLYFlipSign = -1); // perspective-projection
-	void				SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, RHI::EGraphicalApi api = RHI::GApi_Vulkan, float openGLYFlipSign = -1); // othogonal-projection
+	void				SetProj(const CFloat2 &winDimPixel, float zNear, float zFar, RHI::EGraphicalApi api = RHI::GApi_Vulkan, float openGLYFlipSign = -1, float height = 2.f); // othogonal-projection
 
 	bool				NeedUpdate() const { return m_NeedUpdate; }
 	const CFloat3		&Position() const { return m_Cam.m_Position; }
@@ -91,7 +93,7 @@ public:
 	CFloat2				ZLimits() const { return m_Cam.ZLimits(); }
 	float				BoundingZOffset(float radius, bool useLargestFov) const;
 	const CAABB			ClipSpaceLimits() const { return m_Cam.ClipSpaceLimits(); }
-	bool				IsOrthographic() const { return m_Cam.m_ProjFovy == 0.f; }
+	bool				IsOrthographic() const { return m_Cam.IsOrthographic(); }
 
 	CFloat2				WindowSize() const { return m_Cam.WindowSize(); }
 
