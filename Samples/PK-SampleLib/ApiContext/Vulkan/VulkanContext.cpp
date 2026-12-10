@@ -539,6 +539,29 @@ bool	CVulkanContext::CreateInstance(	RHI::SVulkanBasicContext &basicCtx,
 }
 
 //----------------------------------------------------------------------------
+// Worst case of the descriptor sets MaterialToRHI.cpp can bind in a single pipeline layout:
+// 3 render target samplers, 4 lighting sets, atlas, dithering noise, scene info, material, 2 GPU billboarding sets.
+
+static const u32	kMinBoundDescriptorSets = 13;
+
+//----------------------------------------------------------------------------
+
+static u32	_DeviceTypeScore(VkPhysicalDeviceType type)
+{
+	switch (type)
+	{
+	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+		return 3;
+	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+		return 2;
+	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+//----------------------------------------------------------------------------
 
 bool	CVulkanContext::PickPhysicalDevice(	RHI::SVulkanBasicContext		&basicCtx,
 											const TMemoryView<const char *> &layersToEnable,
@@ -547,7 +570,6 @@ bool	CVulkanContext::PickPhysicalDevice(	RHI::SVulkanBasicContext		&basicCtx,
 											bool							isOffscreen)
 {
 	u32		gpuCount = 0;
-	bool	deviceFound = false;
 
 	if (PK_VK_FAILED(vkEnumeratePhysicalDevices(basicCtx.m_Instance, &gpuCount, null)))
 		return false;
@@ -563,52 +585,61 @@ bool	CVulkanContext::PickPhysicalDevice(	RHI::SVulkanBasicContext		&basicCtx,
 		gpuCount = 0;
 
 	CGuid		bestPhysicalDevice;
+	u32			bestScore = 0;
+	bool		bestLayerSupported = false;
+	bool		bestMeetsLimits = false;
 
-	for (u32 i = 0; i < gpuCount && deviceFound == false; ++i)
+	for (u32 i = 0; i < gpuCount; ++i)
 	{
 		// We are not going to use those here
 		VkSurfaceCapabilitiesKHR		capabilities;
 		TArray<VkSurfaceFormatKHR>		surfaceFormats;
 		TArray<VkPresentModeKHR>		presentModes;
 
-		// Check that the required extensions and layers are supported by the device
-		bool	extensionSupported = ExtensionsSupportedByDevice(physicalDevices[i], extensionsToEnable);
-		bool	layerSupported = InstanceLayersSupportedByDevice(physicalDevices[i], layersToEnable);
-		bool	swapChainSupported = isOffscreen ? true : SwapChainSupportedByDevice(basicCtx, physicalDevices[i], capabilities, surfaceFormats, presentModes, 0);
+		const bool	extensionSupported = ExtensionsSupportedByDevice(physicalDevices[i], extensionsToEnable);
+		const bool	swapChainSupported = isOffscreen ? true : SwapChainSupportedByDevice(basicCtx, physicalDevices[i], capabilities, surfaceFormats, presentModes, 0);
+		if (!extensionSupported || !swapChainSupported)
+			continue;
 
-		if (extensionSupported && swapChainSupported)
+		VkPhysicalDeviceProperties	properties;
+		vkGetPhysicalDeviceProperties(physicalDevices[i], &properties);
+
+		const bool	layerSupported = InstanceLayersSupportedByDevice(physicalDevices[i], layersToEnable);
+		const bool	meetsLimits = properties.limits.maxBoundDescriptorSets >= kMinBoundDescriptorSets;
+		const u32	score = (meetsLimits ? 8U : 0U) + (_DeviceTypeScore(properties.deviceType) << 1U) + (layerSupported ? 1U : 0U);
+
+		CLog::Log(PK_INFO, "Vulkan device %u: \"%s\" (type %d, maxBoundDescriptorSets %u)", i, properties.deviceName, static_cast<s32>(properties.deviceType), properties.limits.maxBoundDescriptorSets);
+
+		if (!bestPhysicalDevice.Valid() || score > bestScore)
 		{
-			if (layerSupported)
-			{
-				basicCtx.m_PhysicalDevice = physicalDevices[i];
-				deviceFound = true;
-			}
-			else
-			{
-				// If the debug layers are not handled, we don't really care we can still use this GPU if we don't find any other:
-				bestPhysicalDevice = i;
-			}
+			bestPhysicalDevice = i;
+			bestScore = score;
+			bestLayerSupported = layerSupported;
+			bestMeetsLimits = meetsLimits;
 		}
 	}
 
-	if (deviceFound == false)
+	if (!bestPhysicalDevice.Valid())
 	{
-		if (bestPhysicalDevice.Valid())
-		{
-			// We found a device but it does not support the validation layers:
-			debugLayersEnabled = false;
-			basicCtx.m_PhysicalDevice = physicalDevices[bestPhysicalDevice];
-			CLog::Log(PK_WARN, "GPU does not support the validation layers");
-		}
-		else
-		{
-			CLog::Log(PK_ERROR, "Could not find any suitable physical device");
-			return false;
-		}
+		CLog::Log(PK_ERROR, "Could not find any suitable physical device");
+		return false;
 	}
 
-	vkGetPhysicalDeviceProperties(basicCtx.m_PhysicalDevice, &basicCtx.m_DeviceProperties); // Unused for the moment
+	basicCtx.m_PhysicalDevice = physicalDevices[bestPhysicalDevice];
+	vkGetPhysicalDeviceProperties(basicCtx.m_PhysicalDevice, &basicCtx.m_DeviceProperties);
 	vkGetPhysicalDeviceMemoryProperties(basicCtx.m_PhysicalDevice, &basicCtx.m_DeviceMemoryProperties);
+
+	CLog::Log(PK_INFO, "Selected Vulkan device \"%s\"", basicCtx.m_DeviceProperties.deviceName);
+	if (!bestLayerSupported && debugLayersEnabled)
+	{
+		debugLayersEnabled = false;
+		CLog::Log(PK_WARN, "GPU does not support the validation layers");
+	}
+	if (!bestMeetsLimits)
+	{
+		CLog::Log(PK_WARN, "No Vulkan device supports %u bound descriptor sets, \"%s\" only supports %u: rendering some materials may crash the driver",
+				  kMinBoundDescriptorSets, basicCtx.m_DeviceProperties.deviceName, basicCtx.m_DeviceProperties.limits.maxBoundDescriptorSets);
+	}
 	return true;
 }
 

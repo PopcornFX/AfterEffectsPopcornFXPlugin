@@ -11,6 +11,7 @@
 //----------------------------------------------------------------------------
 
 #include "PKSample.h"
+#include "Camera.h"
 
 #include <pk_rhi/include/FwdInterfaces.h>
 #include <pk_rhi/include/interfaces/IFrameBuffer.h>
@@ -98,10 +99,13 @@ struct	SGizmoDrawState
 	CUint4					m_GrabbedAxis = CUint4::ZERO; // x,y,z and screen-space
 	CUint4					m_HoveredAxis = CUint4::ZERO; // x,y,z and screen-space
 
+	// Save viewport and camera info
 	CFloat2					m_ContextSize = CFloat2::ZERO;
 	CFloat3					m_CameraPosition = CFloat3::ZERO;
 	CFloat4x4				m_ViewTransposed = CFloat4x4::IDENTITY;
 	CFloat4x4				m_ViewProj = CFloat4x4::IDENTITY;
+	CFloat4x4				m_InvViewProj = CFloat4x4::IDENTITY;
+	SCamera					m_Camera;
 };
 
 //----------------------------------------------------------------------------
@@ -143,6 +147,8 @@ private:
 	void			_TransformFromOutput(); // compute the m_Transform and other intern transforms from the outputs values
 	void			_TransformComputeRotating();
 	void			_ApplyMouseMove(const CInt2 &mouseScreenPosition);
+	CRay			_MouseRay(const CFloat2 &mouseScreenPosition) const;
+	CFloat3			_ViewDepth(const CFloat3 &position) const;
 
 
 	// State
@@ -186,8 +192,7 @@ private:
 	void		_CheckSelectionAxis(const CRay &ray, CUint4 &outSelectionAxis, CFloat3 *outPosition = null);
 	void		_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CFloat3 *outPosition = null);
 
-	// Save viewport and camera info
-	CFloat4x4				m_InvViewProj = CFloat4x4::IDENTITY;
+	friend class CGizmoDrawer;
 };
 
 //----------------------------------------------------------------------------
