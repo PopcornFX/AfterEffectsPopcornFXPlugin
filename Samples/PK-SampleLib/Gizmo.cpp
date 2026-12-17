@@ -302,6 +302,7 @@ void	CGizmo::UpdateCameraInfo(const CCameraBase &camera)
 	m_ViewProj = viewProj;
 	m_CameraPosition = camera.Position();
 	m_InvViewProj = viewProj.Inverse();
+	m_Camera = camera.Camera();
 
 	if (!IsGrabbed())
 		_TransformReset();
@@ -378,18 +379,33 @@ CFloat3	CGizmo::UnprojectPointToWorld(const CFloat3 &pixelCoords, const CFloat4x
 
 float	CGizmo::_GetViewScale() const
 {
-	const CFloat3	viewFoward = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Forward)).xyz();
-	const CFloat3	camToPos = m_Transform.StrippedTranslations() - m_CameraPosition;
-	return PKAbs(m_SelfScale * viewFoward.Dot(camToPos));
+	const float	worldScale = m_Camera.IsOrthographic() ? m_InvViewProj.StrippedYAxis().Length() : m_ViewProj.TransformVector(CFloat4(m_Transform.StrippedTranslations(), 1.f)).w();
+	return PKAbs(m_SelfScale * worldScale);
 }
 
 //----------------------------------------------------------------------------
 
 float	CGizmo::_GetViewScalePre() const
 {
-	const CFloat3	viewFoward = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Forward)).xyz();
-	const CFloat3	camToPos = m_TransformPrev.StrippedTranslations() - m_CameraPosition;
-	return PKAbs(m_SelfScale * viewFoward.Dot(camToPos));
+	const float	worldScale = m_Camera.IsOrthographic() ? m_InvViewProj.StrippedYAxis().Length() : m_ViewProj.TransformVector(CFloat4(m_TransformPrev.StrippedTranslations(), 1.f)).w();
+	return PKAbs(m_SelfScale * worldScale);
+}
+
+//----------------------------------------------------------------------------
+
+CRay	CGizmo::_MouseRay(const CFloat2 &mouseScreenPosition) const
+{
+	return m_Camera.UnprojectRay(mouseScreenPosition / m_ContextSize * 2.f - 1.f);
+}
+
+//----------------------------------------------------------------------------
+
+CFloat3	CGizmo::_ViewDepth(const CFloat3 &position) const
+{
+	if (!m_Camera.IsOrthographic())
+		return (m_CameraPosition - position).Normalized();
+	const CFloat3	viewBackward = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Backward)).xyz();
+	return CCoordinateFrame::AxisRemapper(Axis_Backward) < 0 ? -viewBackward : viewBackward;
 }
 
 //----------------------------------------------------------------------------
@@ -496,7 +512,7 @@ void	CGizmo::_TransformComputeRotating()
 	m_TransformRotating[0] = m_TransformRotating[1] = m_TransformRotating[2] = m_Transform;
 
 	PK_ASSERT(m_Type == GizmoRotating);
-	const CFloat3	viewDepth = (m_CameraPosition - m_Transform.StrippedTranslations()).Normalized();
+	const CFloat3	viewDepth = _ViewDepth(m_Transform.StrippedTranslations());
 
 	// m_TransformRotating[0] => axisX -> transformX, axisY -> viewDepth
 	const CFloat3	new0_Y = viewDepth - viewDepth.Dot(m_TransformRotating[0].StrippedXAxis()) * m_TransformRotating[0].StrippedXAxis();
@@ -554,7 +570,7 @@ void	CGizmo::_ApplyMouseMove(const CInt2 &mouseScreenPosition)
 	CFloat3		viewDepth;
 	if (m_Type == GizmoRotating)
 	{
-		viewDepth = (m_CameraPosition - m_Transform.StrippedTranslations()).Normalized();
+		viewDepth = _ViewDepth(m_Transform.StrippedTranslations());
 	}
 	else
 	{
@@ -568,9 +584,10 @@ void	CGizmo::_ApplyMouseMove(const CInt2 &mouseScreenPosition)
 
 	{
 		const CFloat3	mouseWorldPosFar = UnprojectPointToWorld(CFloat3(mouseScreenPosition, 1.f), m_InvViewProj, m_ContextSize);
-		const CFloat3	mouseDirection = mouseWorldPosFar - m_CameraPosition;
+		const CFloat3	rayOrigin = _MouseRay(mouseScreenPosition).Origin();
+		const CFloat3	mouseDirection = mouseWorldPosFar - rayOrigin;
 
-		const CFloat3	cameraToPos = frame.StrippedTranslations() - m_CameraPosition;
+		const CFloat3	cameraToPos = frame.StrippedTranslations() - rayOrigin;
 
 		const bool	projAxisX = m_Type != GizmoRotating ? m_GrabbedAxis.Axis(0) != 0 : m_GrabbedAxis.Axis(0) == 0;
 		const bool	projAxisY = m_Type != GizmoRotating ? m_GrabbedAxis.Axis(1) != 0 : m_GrabbedAxis.Axis(1) == 0;
@@ -596,38 +613,39 @@ void	CGizmo::_ApplyMouseMove(const CInt2 &mouseScreenPosition)
 			{
 				const float		tOffset = PKSqrt(tOffsetSquared);
 				const float		tRayClosestPoint = tRayCenter - tOffset;
-				mouseWorldPos = m_CameraPosition + tRayClosestPoint * ray;
+				mouseWorldPos = rayOrigin + tRayClosestPoint * ray;
 			}
 		}
 		else if (projScreenP)
 		{
 			// project on screen-plane with direction = mouseDirection
 			const CFloat3	planeNormal = viewDepth;
-			mouseWorldPos = m_CameraPosition + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
+			mouseWorldPos = rayOrigin + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
 		}
 		else if (projAxisX & projAxisY)
 		{
 			// project on XY-plane with direction = mouseDirection
 			const CFloat3	planeNormal = frame.Axis(2).xyz();
-			mouseWorldPos = m_CameraPosition + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
+			mouseWorldPos = rayOrigin + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
 		}
 		else if (projAxisX & projAxisZ)
 		{
 			// project on XZ-plane with direction = mouseDirection
 			const CFloat3	planeNormal = frame.Axis(1).xyz();
-			mouseWorldPos = m_CameraPosition + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
+			mouseWorldPos = rayOrigin + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
 		}
 		else if (projAxisY & projAxisZ)
 		{
 			// project on YZ-plane with direction = mouseDirection
 			const CFloat3	planeNormal = frame.Axis(0).xyz();
-			mouseWorldPos = m_CameraPosition + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
+			mouseWorldPos = rayOrigin + mouseDirection * (planeNormal.Dot(cameraToPos) / planeNormal.Dot(mouseDirection));
 		}
 		else if (projAxisX | projAxisY | projAxisZ)
 		{
 			const u32		axisIdx = projAxisZ ? 2 : (projAxisY ? 1 : 0);
 			const CFloat3	axis = frame.Axis(axisIdx).xyz();
 #if 1 // pre-2D-Projection (not perfect but better than nothing)
+			CFloat3			newCameraToPos = cameraToPos;
 			CFloat3			newMouseDirection = mouseDirection;
 			const CFloat2	gizmoScreenPosition = ProjectPointOnScreen(m_TransformPrev.StrippedTranslations(), m_ViewProj, m_ContextSize);
 			const CFloat2	gizmoScreenPositionDx = ProjectPointOnScreen(m_TransformPrev.StrippedTranslations() + axis * _GetViewScale(), m_ViewProj, m_ContextSize);
@@ -639,16 +657,19 @@ void	CGizmo::_ApplyMouseMove(const CInt2 &mouseScreenPosition)
 				// mouseScreenProjected : we can do even better, with a 2D-projection using the on-screen-viewSide direction along the (gizmoScreenPosition, axis2D).
 				// get a new 3D-ray
 				const CFloat3	mouseWorldProjected = UnprojectPointToWorld(mouseScreenProjected.xy1(), m_InvViewProj, m_ContextSize);
-				newMouseDirection = mouseWorldProjected - m_CameraPosition;
+				const CFloat3	newRayOrigin = _MouseRay(mouseScreenProjected).Origin();
+				newCameraToPos = frame.StrippedTranslations() - newRayOrigin;
+				newMouseDirection = mouseWorldProjected - newRayOrigin;
 			}
 #else
+			const CFloat3	newCameraToPos = cameraToPos;
 			const CFloat3	newMouseDirection = mouseDirection;
 #endif
 			// project on X-axis with direction = mouseDirection
 			const CFloat3	cross = axis.Cross(newMouseDirection);
 			// -> project on (rayDir,cross)-plane with direction = mouseDirection
 			const CFloat3	planeNormal1 = cross.Cross(axis);
-			const CFloat3	posToProj = newMouseDirection * (planeNormal1.Dot(cameraToPos) / planeNormal1.Dot(newMouseDirection)) - cameraToPos;
+			const CFloat3	posToProj = newMouseDirection * (planeNormal1.Dot(newCameraToPos) / planeNormal1.Dot(newMouseDirection)) - newCameraToPos;
 			// -> distance along the axis
 			const float		tAxis = posToProj.Dot(axis) / axis.LengthSquared();
 			mouseWorldPos = frame.StrippedTranslations() + tAxis * axis;
@@ -821,9 +842,7 @@ void	CGizmo::_CheckSelection(CUint4 &outSelection, const CInt2 &mouseScreenPosit
 	if ((m_Type & m_AllowedModesMask) == 0)
 		return;
 
-	const CFloat3	mouseWorldPosFar = UnprojectPointToWorld(CFloat3(mouseScreenPosition, 1.f), m_InvViewProj, m_ContextSize);
-	const CFloat3	mouseDirection = (mouseWorldPosFar - m_CameraPosition).Normalized();
-	const CRay		mouseToWorld = CRay(m_CameraPosition, mouseDirection);
+	const CRay		mouseToWorld = _MouseRay(mouseScreenPosition);
 
 	if (m_Type == GizmoRotating)
 	{
@@ -928,8 +947,6 @@ void	CGizmo::_CheckSelectionRoot(const CRay &ray, CUint4 &outSelectionAxis, CFlo
 	const CFloat3	tang = CamToPos.Cross(ray.Direction());
 	const float		distSquared = tang.LengthSquared() / ray.Direction().LengthSquared();
 
-	//Note: we assume that ray.Origin() == m_CameraPosition
-
 	if (distSquared <= sphereSize * sphereSize)
 	{
 		outSelectionAxis = CUint4(1, 1, 1, 0);
@@ -939,7 +956,7 @@ void	CGizmo::_CheckSelectionRoot(const CRay &ray, CUint4 &outSelectionAxis, CFlo
 			// project on screen-plane with direction = ray.Direction()
 			PK_ASSERT(m_Type != GizmoRotating);
 			const CFloat3	planeNormal = m_ViewTransposed.Axis(CCoordinateFrame::AxisIndexer(Axis_Forward)).xyz();
-			*outPosition = m_CameraPosition + ray.Direction() * (planeNormal.Dot(CamToPos) / planeNormal.Dot(ray.Direction()));
+			*outPosition = ray.Origin() + ray.Direction() * (planeNormal.Dot(CamToPos) / planeNormal.Dot(ray.Direction()));
 		}
 	}
 }
@@ -960,8 +977,6 @@ void	CGizmo::_CheckSelectionAxis(const CRay &ray, CUint4 &outSelectionAxis, CFlo
 	float	distMin = TNumericTraits<float>::kMax;
 	s32		hintMin = -1;
 	CFloat3	pointOnAxis = CFloat3::ZERO;
-
-	// Note: we assume that ray.Origin() == m_CameraPosition
 
 	// Check axis X-Y-Z
 	for (u32 iAxis = 0; iAxis < 3; ++iAxis)
@@ -1020,7 +1035,7 @@ void	CGizmo::_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CF
 	// in fact, it should check the intersection with a torus, but this implies to get the roots of a quartic-equation ...
 
 	PK_ASSERT(m_Type == GizmoRotating);
-	const CFloat3	viewDepth = (m_CameraPosition - m_Transform.StrippedTranslations()).Normalized();
+	const CFloat3	viewDepth = _ViewDepth(m_Transform.StrippedTranslations());
 
 	// Project on the sphere
 
@@ -1043,7 +1058,7 @@ void	CGizmo::_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CF
 
 	// Check if it is close of an axis, for rotation on specific axis (x, y, z or screen-space)
 
-	const CFloat3	PosToSphere = CamToSphere - CamToPos; // we assume that ray.Origin() == m_CameraPosition
+	const CFloat3	PosToSphere = CamToSphere - CamToPos;
 
 	float			distMin = TNumericTraits<float>::kMax;
 
@@ -1055,9 +1070,9 @@ void	CGizmo::_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CF
 		if (tAxisPlane > 0.f)
 		{
 			// Try to project directly on the plane
-			const CFloat3	posToProj = ray.Direction() * tAxisPlane - CamToPos; // we assume that ray.Origin() == m_CameraPosition
+			const CFloat3	posToProj = ray.Direction() * tAxisPlane - CamToPos;
 			const float		dist2 = posToProj.LengthSquared();
-			if (posToProj.Dot(viewDepth) > 0.f && dist2 >= radius2Inf && dist2 <= radius2Sup && (dist2 - radius2Inf) < distMin)
+			if (posToProj.Dot(viewDepth) >= 0.f && dist2 >= radius2Inf && dist2 <= radius2Sup && (dist2 - radius2Inf) < distMin)
 			{
 				distMin = dist2 - radius2Inf;
 				outSelectionAxis = CUint4::ZERO;
@@ -1083,7 +1098,7 @@ void	CGizmo::_CheckSelectionSphere(const CRay &ray, CUint4 &outSelectionAxis, CF
 	{
 		const CFloat3	planeNormal = viewDepth;
 		const float		tAxisPlane = planeNormal.Dot(CamToPos) / planeNormal.Dot(ray.Direction());
-		const CFloat3	posToProj = ray.Direction() * tAxisPlane - CamToPos; // we assume that ray.Origin() == m_CameraPosition
+		const CFloat3	posToProj = ray.Direction() * tAxisPlane - CamToPos;
 		const float		dist2 = posToProj.LengthSquared();
 		if (tAxisPlane > 0.f && dist2 >= radiusExt2Inf && dist2 <= radiusExt2Sup && (dist2 - radiusExt2Inf) < distMin)
 		{

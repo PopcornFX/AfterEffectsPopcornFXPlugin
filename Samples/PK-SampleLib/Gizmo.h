@@ -11,6 +11,7 @@
 //----------------------------------------------------------------------------
 
 #include "PKSample.h"
+#include "Camera.h"
 
 #include <pk_rhi/include/FwdInterfaces.h>
 #include <pk_rhi/include/interfaces/IFrameBuffer.h>
@@ -118,6 +119,8 @@ private:
 	void			_TransformFromOutput(); // compute the m_Transform and other intern transforms from the outputs values
 	void			_TransformComputeRotating();
 	void			_ApplyMouseMove(const CInt2 &mouseScreenPosition);
+	CRay			_MouseRay(const CFloat2 &mouseScreenPosition) const;
+	CFloat3			_ViewDepth(const CFloat3 &position) const;
 
 
 	// State
@@ -175,6 +178,7 @@ private:
 	CFloat4x4				m_ViewTransposed;
 	CFloat4x4				m_ViewProj;
 	CFloat4x4				m_InvViewProj;
+	SCamera					m_Camera;
 
 	friend class CGizmoDrawer;
 };
